@@ -38,7 +38,6 @@ export function Login() {
         <label>Correo electrónico<input name="email" type="email" inputMode="email" autoComplete="username" placeholder="nombre@medicalsys.bo" required autoFocus /></label>
         <label>Contraseña<input name="password" type="password" autoComplete="current-password" required /></label>
         <button className="btn btn-primary" disabled={busy}>{busy ? 'Ingresando…' : 'Ingresar'}</button>
-        <p className="muted small demo-note">Demo: <b>admin</b>, <b>medico</b>, <b>recepcion</b>, <b>enfermeria</b>, <b>seguridad</b>, <b>auditor</b>, <b>plataforma</b> o <b>paciente</b> seguido de <b>@medicalsys.bo</b> · clave <b>Medical2026!</b></p>
       </form>
     </div></div>
   );

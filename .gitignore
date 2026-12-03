@@ -3,3 +3,4 @@ dist/
 backend/data/
 *.log
 backend/data-backup-*/
+credenciales.md
