@@ -73,7 +73,7 @@ export const PERMISSIONS = {
   'portal.access': ['Portal paciente', 'Gestionar accesos a mis datos'],
 };
 
-// Segregación de funciones a nivel de permiso: ningún rol (ni la suma de roles de una persona)
+// Segregación de funciones a nivel de permiso: ningún rol (y cada persona tiene uno solo)
 // puede combinar permisos de ambos grupos. Así no existe un "admin" con acceso a todo.
 const ACCESS_ADMIN = ['users.manage', 'roles.manage', 'roles.assign'];
 export const PERM_CONFLICTS = [
@@ -94,7 +94,7 @@ export function permConflict(perms) {
 const ROLES = [
   // code, nombre, global, permisos
   ['platform_admin', 'Admin. de plataforma', 1, ['platform.orgs', 'org.plan', 'users.read']],
-  ['security_officer', 'Oficial de Seguridad', 1, ['users.read', 'users.manage', 'roles.assign', 'roles.manage']],
+  ['security_officer', 'OSI', 1, ['users.read', 'users.manage', 'roles.assign', 'roles.manage']],
   ['org_admin', 'Admin. de organización', 0, ['org.manage', 'org.tariff', 'org.plan', 'users.read', 'users.manage', 'roles.assign', 'patients.read', 'patients.write', 'agenda.read_all', 'agenda.write', 'agenda.config', 'resources.manage', 'professionals.read', 'professionals.manage']],
   ['auditor_internal', 'Auditor interno', 0, ['audit.read', 'audit.verify', 'audit.export']],
   ['auditor_external', 'Auditor externo', 0, ['audit.read']],
@@ -104,12 +104,10 @@ const ROLES = [
   ['reception', 'Recepción', 0, ['patients.read', 'patients.write', 'patients.cross', 'agenda.read_all', 'agenda.write', 'resources.manage', 'professionals.read']],
   ['intern', 'Pasante de medicina', 0, ['patients.read', 'clinical.read', 'clinical.vitals', 'clinical.allergies']],
   ['patient', 'Paciente', 0, ['portal.access']],
-  ['scheduler', 'Coordinador de agenda', 0, ['patients.read', 'agenda.read_all', 'agenda.write', 'agenda.config', 'resources.manage', 'professionals.read']],
-  ['tariff_clerk', 'Encargado de tarifario', 0, ['org.tariff', 'professionals.read']],
-  ['staff_manager', 'Gestor de profesionales', 0, ['professionals.read', 'professionals.manage', 'agenda.config']],
+  ['scheduler', 'Recepcionista', 0, ['patients.read', 'agenda.read_all', 'agenda.write', 'agenda.config', 'resources.manage', 'professionals.read']],
 ];
-const ASSIGNABLE = { security_officer: ['org_admin', 'auditor_internal', 'auditor_external', 'doctor', 'nurse', 'lab', 'reception', 'intern', 'patient', 'scheduler', 'tariff_clerk', 'staff_manager'],
-  org_admin: ['doctor', 'nurse', 'lab', 'reception', 'intern', 'patient', 'scheduler', 'tariff_clerk', 'staff_manager'] };
+const ASSIGNABLE = { security_officer: ['org_admin', 'auditor_internal', 'auditor_external', 'doctor', 'nurse', 'lab', 'reception', 'intern', 'patient', 'scheduler'],
+  org_admin: ['doctor', 'nurse', 'lab', 'reception', 'intern', 'patient', 'scheduler'] };
 
 async function seed() {
   const q = db();
@@ -129,9 +127,6 @@ async function seed() {
   const rid = Object.fromEntries(ROLES.map(([code], i) => [code, i + 1]));
   // quién puede asignar qué
   await q.role_assignable.createMany({ data: Object.entries(ASSIGNABLE).flatMap(([r, list]) => list.map(a => ({ role_id: rid[r], assignable_role_id: rid[a] }))) });
-  // segregación de funciones
-  await q.role_conflicts.createMany({ data: [['auditor_internal', 'security_officer'], ['auditor_external', 'org_admin'], ['auditor_internal', 'org_admin'], ['patient', 'doctor']]
-    .map(([a, b]) => ({ role_a: Math.min(rid[a], rid[b]), role_b: Math.max(rid[a], rid[b]) })) });
 
   const P = (id, org_id, doc_number, first_name, last_name, birth_date, sex, phone, email, address, emergency_name, emergency_phone, emergency_relation) =>
     ({ id, org_id, doc_number, first_name, last_name, birth_date, sex, phone, email, address, emergency_name, emergency_phone, emergency_relation });
@@ -145,7 +140,7 @@ async function seed() {
   const users = [
     // username, nombre, org, rol, patient_id
     ['plataforma', 'Ana Plataforma', 1, 'platform_admin'],
-    ['seguridad', 'Raúl Seguridad', 1, 'security_officer'],
+    ['osi', 'Raúl Seguridad', 1, 'security_officer'],
     ['auditor', 'Inés Auditora', 1, 'auditor_internal'],
     ['auditorext', 'Pablo Externo', 1, 'auditor_external'],
     ['admin', 'Laura Gutiérrez', 1, 'org_admin'],

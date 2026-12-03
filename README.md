@@ -22,7 +22,7 @@ Se ingresa con el **correo**: `<usuario>@medicalsys.bo` (ej. `admin@medicalsys.b
 | Usuario | Rol |
 |---|---|
 | plataforma | Admin. de plataforma |
-| seguridad | Oficial de Seguridad (global; cuentas y roles, sin auditoría) |
+| osi | OSI (cuentas y roles, sin auditoría) |
 | auditor / auditorext | Auditor interno / externo |
 | admin | Admin. de organización |
 | medico, medica2 | Médico |
@@ -53,7 +53,8 @@ Contrato entre módulos: `CONVENTIONS.md`.
 
 ## Seguridad y roles
 - Permisos `area.funcion` asignados por rol (matriz editable, exportable a Excel). Asignaciones con vigencia y nivel de información protegida (0–3).
-- Sin niveles: cada persona gestiona solo los roles que sus roles pueden asignar (y nunca los propios); roles asignables e incompatibles configurables.
+- Sin niveles: cada persona gestiona solo los roles que sus roles pueden asignar (y nunca los propios); roles asignables configurables.
+- Un rol por persona: los roles se planifican antes; al editar a una persona se cambia su rol (el anterior queda en el historial).
 - Segregación por permisos (`PERM_CONFLICTS` en db.js): administrar accesos no se combina con auditoría ni historia clínica; plataforma no ve datos de pacientes. Ningún rol accede a todo.
 - Sesión por cookie HttpOnly, 30 min de inactividad con aviso a los 28; bloqueo tras 5 intentos fallidos.
 - Toda acción relevante y todo acceso denegado queda en la bitácora; cada fila guarda el hash de la anterior (verificable desde Auditoría).
