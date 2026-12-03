@@ -13,6 +13,13 @@ export async function buildApp(opts = {}) {
   app.decorateRequest('user', null);
 
   // ───────── Sesión en cada /api (salvo rutas con config.public) ─────────
+  // [Principio: Seguridad por defecto]
+  // Lo que no se configura queda CERRADO, no abierto:
+  //   - Toda ruta /api exige sesión válida; solo es pública si se marca explícitamente con config.public (p. ej. el login).
+  //     Una ruta nueva que alguien olvide proteger nace protegida.
+  //   - Una cuenta nueva nace con contraseña temporal (must_change_pw = 1): hasta cambiarla, solo puede usar
+  //     las rutas de PW_ONLY (cambiar contraseña, ver su perfil y cerrar sesión). Todo lo demás responde 403.
+  //   - Un rol nuevo nace sin permisos (ver roles.js): solo recibe los que se le asignen expresamente.
   const PW_ONLY = new Set(['/api/auth/password', '/api/me', '/api/auth/logout']);
   app.addHook('preHandler', async req => {
     if (!req.url.startsWith('/api/') || req.routeOptions.config?.public) return;
@@ -21,7 +28,14 @@ export async function buildApp(opts = {}) {
     if (req.user.must_change_pw && !PW_ONLY.has(req.routeOptions.url)) fail(403, 'Debe cambiar su contraseña');   // RF-02
   });
 
-  // ───────── Cabeceras de seguridad (OWASP A05, hallazgos de ZAP) ─────────
+  // ───────── Cabeceras de seguridad ─────────
+  // [OWASP A05 Configuración de seguridad incorrecta]
+  // Toda respuesta lleva cabeceras que le indican al navegador qué protecciones aplicar (corrigen los hallazgos de OWASP ZAP):
+  //   - Content-Security-Policy: solo se cargan scripts, estilos, fuentes e imágenes del propio sitio.
+  //   - X-Frame-Options / frame-ancestors: la página no puede incrustarse en otro sitio (clickjacking).
+  //   - X-Content-Type-Options: el navegador no "adivina" tipos de archivo.
+  //   - Strict-Transport-Security: obliga a usar HTTPS durante un año.
+  //   - Permissions-Policy y Cross-Origin-*: desactivan cámara, micrófono, etc. y aíslan la página de otros orígenes.
   const SECURITY_HEADERS = {
     'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
     'X-Frame-Options': 'DENY',
@@ -44,6 +58,7 @@ export async function buildApp(opts = {}) {
     return { '23505': 'Ya existe un registro con esos datos', '23503': 'Referencia inválida o registro en uso', '23514': 'Dato fuera de los valores permitidos',
       P0001: c?.originalMessage ?? c?.message }[code] ?? null;
   };
+  // [OWASP A09] [Principio: Menor asombro] Un error interno devuelve un mensaje genérico; el detalle queda en el log y en la bitácora.
   app.setErrorHandler(async (e, req, reply) => {
     const dbMsg = dbError(e);
     const status = e.statusCode || (dbMsg ? 409 : 500);
@@ -52,9 +67,17 @@ export async function buildApp(opts = {}) {
   });
 
   // ───────── Auth (RF-01, 02, 04) ─────────
+  // [OWASP A07 Fallas de identificación y autenticación]
+  // El inicio de sesión resiste la adivinación de contraseñas:
+  //   - Al tercer intento fallido seguido la cuenta se bloquea y se registra un evento crítico.
+  //   - El mensaje de error es siempre "Correo o contraseña incorrectos": no revela si el correo existe.
+  //   - La contraseña vence a los 90 días: al ingresar con una más antigua se obliga a cambiarla.
+  //   - Al cambiarla no puede repetirse ninguna de las últimas 5 (ver /api/auth/password).
+  //   - La política de longitud y complejidad se valida en db.js (PW_RULE) al guardar cualquier contraseña.
   const MAX_FAILED = 3;          // bloqueo al tercer intento fallido
   const PW_MAX_DAYS = 90;        // vida útil de la contraseña
   const PW_HISTORY = 5;          // no se repiten las últimas 5
+  // [OWASP A02] Cookie de sesión HttpOnly, SameSite=Strict y Secure en producción.
   const cookieOpts = { httpOnly: true, sameSite: 'strict', path: '/', secure: process.env.NODE_ENV === 'production' };
 
   app.post('/api/auth/login', { config: { public: true } }, async (req, reply) => {
@@ -65,6 +88,7 @@ export async function buildApp(opts = {}) {
       FROM users u JOIN organizations o ON o.id=u.org_id WHERE u.email=?`, ts(-PW_MAX_DAYS * DAY), email);
     const username = u?.username ?? email;
     const deny = async (msg, detail) => { await audit(req, { area: 'auth', action: 'login', result: 'denied', username, org_id: u?.org_id, detail }); fail(401, msg); };
+    // Mismo mensaje para correo inexistente o contraseña incorrecta: no revela cuál falló.
     if (!u || !u.active) await deny('Correo o contraseña incorrectos', 'correo inexistente o cuenta inactiva');
     if (u.locked) await deny('Cuenta bloqueada. Contacte al administrador.', 'cuenta bloqueada');
     if (!checkPassword(password, u.password_hash)) {
@@ -96,6 +120,7 @@ export async function buildApp(opts = {}) {
     const { password_hash } = await db().users.findUnique({ where: { id: req.user.id }, select: { password_hash: true } });
     if (!checkPassword(current, password_hash)) fail(400, 'La contraseña actual no es correcta');
     if (!PW_RULE.test(password)) fail(400, PW_MSG);
+    // [OWASP A07] Historial: la nueva contraseña no puede coincidir con ninguna de las últimas 5.
     const history = await db().password_history.findMany({ where: { user_id: req.user.id }, orderBy: { id: 'desc' }, take: PW_HISTORY - 1 });
     const used = [password_hash, ...history.map(r => r.password_hash)];
     if (used.some(h => checkPassword(password, h))) {

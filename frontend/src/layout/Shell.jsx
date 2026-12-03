@@ -8,6 +8,11 @@ import { Icon, Badge, Button } from '../components/ui.jsx';
 const initials = n => n.split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 const SESSION_MS = 30 * 60 * 1000, WARN_MS = 2 * 60 * 1000;
 
+// [Principio: Menor asombro]
+// El sistema hace lo que el usuario espera: el menú se arma con los permisos de su rol, así que solo muestra lo que
+// realmente puede usar y nunca ofrece una opción que luego le dé error. Si aun así entra por la dirección a una página
+// sin permiso, ve "Sin permiso" con una explicación clara. Los errores del servidor también están en español y dicen
+// la causa (p. ej. qué permisos no se pueden combinar), sin exponer detalles internos.
 export function useVisibleNav() {
   const { can } = useAuth();
   return navItems.filter(n => !n.perm || can(n.perm));

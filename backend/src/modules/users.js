@@ -99,6 +99,7 @@ export default async function (app) {
     const orgId = req.user.global && d.org_id ? d.org_id : req.user.org_id;
     const role = await assertAssignRole(req, { id: null }, d.role.role_id, 'alta_usuario');
     await assertPlanLimit(orgId);
+    // [Principio: Seguridad por defecto] Cuenta nueva con contraseña temporal aleatoria y cambio obligatorio (must_change_pw).
     const pw = tempPassword();
     const id = await tx(async () => {
       const { id } = await db().users.create({ data: { org_id: orgId, username: d.email, full_name: d.full_name, email: d.email, doc_number: d.doc_number, phone: d.phone,
@@ -132,6 +133,7 @@ export default async function (app) {
       } else {
         const prev = cur && await db().roles.findUnique({ where: { id: cur.role_id } });
         change = { action: 'cambiar_rol', detail: { antes: prev?.code ?? null, despues: role.code, valid_from: r.valid_from || today(), valid_to: r.valid_to, phi_level: r.phi_level },
+          // [Principio: Segregación de funciones] Un solo rol por persona: al cambiarlo, el anterior se revoca.
           apply: async () => {   // el rol anterior queda revocado en el historial
             await db().user_roles.updateMany({ where: { user_id: t.id, revoked_at: null }, data: { revoked_at: ts(), revoked_by: req.user.id } });
             await insertAssignment(req, t.id, r);   // los permisos se recalculan en cada request

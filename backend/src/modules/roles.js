@@ -61,6 +61,8 @@ async function assertEditRole(req, role, action, ids) {
 
 // Reemplaza los permisos de un rol validando segregación dentro del rol. Dentro de tx.
 const VALID = async () => new Set((await db().permissions.findMany({ select: { code: true } })).map(p => p.code));
+// [Principio: Segregación de funciones] [Principio: Menor asombro]
+// El servidor rechaza un rol que mezcle permisos incompatibles, con un mensaje que explica el conflicto.
 async function applyPerms(role, perms, valid) {
   valid ??= await VALID();
   const next = new Set(perms);
@@ -208,6 +210,7 @@ ${rows.join('\n')}
       const managers = await db().role_permissions.findMany({ where: { role_id: { in: req.user.roles.map(r => r.id) }, perm_code: 'roles.manage' } });
       await db().role_assignable.createMany({ data: managers.map(m => ({ role_id: m.role_id, assignable_role_id: id })) });
       await saveRelations(req, id, roleIds(d.assignable));
+      // [Principio: Seguridad por defecto] Un rol nuevo nace sin permisos: solo recibe los que se indiquen.
       if (d.permissions) await applyPerms({ id, code: d.code, name: d.name }, d.permissions);
       return id;
     });

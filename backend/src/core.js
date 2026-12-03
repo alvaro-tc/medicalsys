@@ -1,4 +1,11 @@
 // Núcleo: sesión, permisos, bitácora y helpers. Los módulos solo importan de aquí y de db.js.
+//
+// [Principio: Economía del mecanismo]
+// La seguridad no se reescribe en cada módulo: vive en unas pocas funciones de este archivo y todos las reutilizan.
+//   - guard(perm)      → única forma de autorizar una ruta: exige el permiso exacto o responde 403 y lo registra.
+//   - audit(req, e)    → única forma de escribir en la bitácora.
+//   - orgScope / owned → única forma de aislar los datos de cada organización.
+// Así la regla es idéntica en todo el sistema y basta revisarla en un solo lugar.
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { all, get, db, prisma } from './db.js';
@@ -28,6 +35,8 @@ export async function loadUser(id) {
 export const can = (user, perm) => !!user && (Array.isArray(perm) ? perm.some(p => user.perms.includes(p)) : user.perms.includes(perm));
 
 // preHandler de Fastify: { preHandler: guard('patients.read') } o guard(['a','b']) (cualquiera)
+// [Principio: Mínimo privilegio] [Principio: Economía del mecanismo] [OWASP A01]
+// Única función de autorización: cada ruta declara el permiso exacto que necesita y, sin él, responde 403 y lo registra.
 export const guard = perm => async req => {
   if (!can(req.user, perm)) {
     await audit(req, { area: 'acceso', action: `${req.method} ${req.routeOptions.url}`, result: 'denied', detail: `requiere ${perm}` });
@@ -35,6 +44,7 @@ export const guard = perm => async req => {
   }
 };
 // Exige nivel de información protegida (phi) mínimo
+// [Principio: Mínimo privilegio] Además del permiso, limita cuánta información clínica ve cada asignación.
 export const needPhi = async (req, level) => { if ((req.user?.phi ?? 0) < level) { await audit(req, { area: 'acceso', action: 'phi', result: 'denied', detail: `phi ${level}` }); fail(403, 'Su nivel de acceso a información protegida no lo permite'); } };
 
 // ───────── Bitácora encadenada por hash ─────────
@@ -44,6 +54,12 @@ export const auditHash = (prev, r) => sha(prev + '|' + auditFields(r));
 
 // audit(req, { area, action, result?, severity?, detail?, patient_id? })  — req puede ser null (sistema)
 // Usa el cliente global (no la transacción en curso) y un candado de PostgreSQL para que la cadena no se bifurque con escrituras concurrentes.
+// [OWASP A09 Fallas de registro y monitoreo]
+// Todo evento de seguridad pasa por esta única función: inicios y cierres de sesión, intentos fallidos, bloqueos,
+// accesos denegados (guard/needPhi), cambios de contraseña, altas, bajas, cambios de rol y errores internos.
+// Cada registro guarda quién, cuándo, desde qué IP, sobre qué paciente, el resultado y su severidad.
+// Además es a prueba de alteraciones: cada evento incluye el hash SHA-256 del anterior (ver verificación en audit.js),
+// un candado de PostgreSQL evita que dos escrituras simultáneas bifurquen la cadena, y un trigger impide editar o borrar.
 export async function audit(req, e) {
   const u = req?.user;
   const r = { ts: new Date().toISOString(), user_id: u?.id ?? null, username: u?.username ?? e.username ?? null,
@@ -58,11 +74,22 @@ export async function audit(req, e) {
 }
 
 // ───────── Sesiones ─────────
+// [Principio: Mecanismo menos común]
+// Nada se comparte entre usuarios: no existen cuentas genéricas ("recepción", "admin") ni credenciales comunes.
+// Al iniciar sesión, cada persona recibe su PROPIA sesión, identificada por un token aleatorio de 256 bits
+// (randomBytes(32)) imposible de adivinar, guardado en la tabla sessions y ligado a su usuario.
+// Si una sesión se ve comprometida, solo afecta a esa persona, y todo lo que hace queda a su nombre en la bitácora.
 export async function createSession(userId) {
   const token = randomBytes(32).toString('hex');
   await db().sessions.create({ data: { token, user_id: userId, expires_at: BigInt(Date.now() + SESSION_MS) } });
   return token;
 }
+// [Principio: Mediación completa]
+// Ningún acceso se da por bueno de antemano: en CADA petición se vuelve a comprobar todo desde la base de datos.
+//   1. Que la sesión exista y no haya expirado (30 min de inactividad).
+//   2. Que la cuenta siga activa, no esté bloqueada y su organización no esté suspendida.
+//   3. Su rol vigente hoy y sus permisos actuales (loadUser), no los que tenía al iniciar sesión.
+// Por eso una baja, un bloqueo o un permiso retirado tienen efecto inmediato, sin esperar a que cierre sesión.
 export async function sessionUser(token) {
   if (!token) return null;
   const s = await prisma.sessions.findUnique({ where: { token } });
@@ -75,7 +102,12 @@ export async function sessionUser(token) {
 }
 
 // ───────── Helpers para módulos ─────────
-// Filtro por organización: usuarios globales ven todo. `WHERE ${orgScope(req,'p')}` → "p.org_id = 3" | "1=1"
+// [OWASP A01 Control de acceso roto]
+// Cada organización ve solo sus datos. Dos defensas, usadas por todos los módulos:
+//   - orgScope: todo listado agrega "org_id = <organización del usuario>" (los usuarios globales ven todo).
+//   - owned:    toda lectura por id (/api/patients/:id, etc.) verifica que el registro sea de su organización.
+// Si no lo es, responde 404 "No encontrado" en lugar de 403, para no confirmar siquiera que el registro existe.
+// Sumado a guard(perm), ni cambiando el número en la dirección se accede a datos de otro centro.
 export const orgScope = (req, alias = '') => req.user.global ? '1=1' : `${alias ? alias + '.' : ''}org_id = ${Number(req.user.org_id)}`;
 // Id de ruta/consulta como entero de PostgreSQL; cualquier otra cosa → 0 (no existe, termina en 404)
 export const idOf = v => { const n = Number(v); return Number.isInteger(n) && n > 0 && n < 2 ** 31 ? n : 0; };
@@ -86,6 +118,7 @@ export async function owned(req, table, id) {
   return row;
 }
 // Validación con zod: const data = parse(Schema, req.body)
+// [OWASP A03] Toda entrada se valida con un esquema zod antes de usarse.
 export function parse(schema, data) {
   const r = schema.safeParse(data ?? {});
   if (!r.success) fail(400, r.error.issues.map(i => `${i.path.join('.') || 'dato'}: ${i.message}`).join('; '));

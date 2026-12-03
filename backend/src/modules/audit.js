@@ -33,7 +33,7 @@ function filtersOf(req) {
   return { where: w.join(' AND '), params: p, filters: f };
 }
 
-// CSV: todo entre comillas, comillas duplicadas y neutraliza fórmulas de hoja de cálculo
+// [OWASP A03] Inyección CSV: todo entre comillas, comillas duplicadas y neutraliza fórmulas de hoja de cálculo
 const cell = v => {
   let s = v == null ? '' : String(v);
   if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
@@ -64,7 +64,11 @@ export default async function (app) {
     return { ...c, top_users, areas };
   });
 
-  // RF-61: verificación de la cadena completa de hashes
+  // [OWASP A08 Fallas de integridad de datos]
+  // RF-61: verificación de la cadena completa. Cada evento de la bitácora guarda el hash del anterior (prev_hash) y su
+  // propio hash calculado sobre su contenido. Se recorre la cadena desde el inicio recalculando cada hash: si alguien
+  // modificó, borró o insertó un evento, el hash deja de coincidir y se informa en qué evento se rompió la cadena.
+  // La propia verificación queda registrada (crítica si falla). Además, un trigger de la base impide editar o borrar eventos.
   app.route({ method: ['GET', 'POST'], url: '/api/audit/verify', preHandler: guard('audit.verify'), handler: async req => {
     let prev = 'GENESIS', checked = 0, broken_at = null, reason = null;
     // ponytail: recorre la bitácora completa en memoria; por lotes (cursor por id) si crece a millones de filas

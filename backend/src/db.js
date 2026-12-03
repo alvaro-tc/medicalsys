@@ -13,6 +13,11 @@ export const db = () => als.getStore() ?? prisma;
 export const tx = fn => als.getStore() ? fn() : prisma.$transaction(t => als.run(t, fn), { timeout: 20000 });
 
 // Consultas de reporte (joins, agregados): SQL parametrizado vía prisma.$queryRawUnsafe. `?` → $1..$n; BigInt → Number.
+// [OWASP A03 Inyección]
+// Todas las consultas son parametrizadas: el texto SQL lleva marcadores `?` y los valores del usuario viajan APARTE
+// ($1, $2… en PostgreSQL). Así, aunque alguien escriba ' OR 1=1 -- en un buscador, la base lo trata como texto a buscar
+// y nunca como parte de la instrucción. Las consultas simples usan Prisma, que también envía cada valor como parámetro.
+// Complementos: toda entrada se valida con esquemas zod (parse en core.js) y la exportación CSV neutraliza fórmulas (audit.js).
 const toPg = sql => { let i = 0; return sql.replace(/\?/g, () => `$${++i}`); };
 const plain = r => { for (const k in r) if (typeof r[k] === 'bigint') r[k] = Number(r[k]); return r; };
 export const all = async (sql, ...p) => (await db().$queryRawUnsafe(toPg(sql), ...p)).map(plain);
@@ -24,8 +29,15 @@ export const ts = (offsetMs = 0) => new Date(Date.now() + offsetMs).toISOString(
 
 // Política de contraseñas: 12+ caracteres con mayúscula, minúscula, número y carácter especial.
 // Toda contraseña que se guarda pasa por hashPassword, así que alta, reinicio y cambio la cumplen.
+// [OWASP A07] Longitud mínima y complejidad de toda contraseña.
 export const PW_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{12,}$/;
 export const PW_MSG = 'Mínimo 12 caracteres, con mayúscula, minúscula, número y carácter especial';
+// [OWASP A02 Fallas criptográficas]
+// Las contraseñas nunca se guardan en texto: se guarda "sal:hash" calculado con scrypt, un algoritmo deliberadamente
+// costoso que frena los ataques de fuerza bruta. Cada usuario tiene su propia sal aleatoria de 16 bytes, así dos
+// contraseñas iguales producen hashes distintos. La verificación compara en tiempo constante (timingSafeEqual)
+// para no filtrar información por el tiempo de respuesta. La sesión viaja en una cookie HttpOnly, SameSite=Strict
+// y Secure (app.js), siempre sobre HTTPS.
 export function hashPassword(pw) {
   if (!PW_RULE.test(pw)) throw Object.assign(new Error(PW_MSG), { statusCode: 400 });
   const salt = randomBytes(16).toString('hex');
@@ -73,8 +85,13 @@ export const PERMISSIONS = {
   'portal.access': ['Portal paciente', 'Gestionar accesos a mis datos'],
 };
 
-// Segregación de funciones a nivel de permiso: ningún rol (y cada persona tiene uno solo)
-// puede combinar permisos de ambos grupos. Así no existe un "admin" con acceso a todo.
+// [Principio: Segregación de funciones]
+// Quien administra los accesos no puede ser quien los audita, ni quien ve historias clínicas. Se impone en dos niveles:
+//   1. Por rol: ningún rol puede tener a la vez permisos de dos grupos incompatibles de esta lista. permConflict lo
+//      detecta y roles.js rechaza crear o editar ese rol con un mensaje que explica el conflicto.
+//   2. Por persona: cada usuario tiene UN solo rol vigente (índice único en user_roles); al cambiarlo, el anterior se
+//      revoca y queda en el historial. Así nadie puede sumar funciones acumulando roles.
+// Resultado: no existe un "admin" con acceso a todo.
 const ACCESS_ADMIN = ['users.manage', 'roles.manage', 'roles.assign'];
 export const PERM_CONFLICTS = [
   ['Administración de accesos', ACCESS_ADMIN, 'Auditoría', ['audit.read', 'audit.verify', 'audit.export']],
@@ -91,6 +108,11 @@ export function permConflict(perms) {
   return null;
 }
 
+// [Principio: Mínimo privilegio]
+// Los permisos son pequeños (31 acciones concretas del catálogo PERMISSIONS) y cada rol recibe solo los que su trabajo
+// exige. Ejemplo: Laboratorio tiene 3 (buscar pacientes, ver órdenes de estudio y registrar resultados); no puede abrir
+// la historia clínica, agendar ni administrar usuarios. Cada ruta exige su permiso con guard() y, además, needPhi()
+// limita el nivel de información clínica visible de cada asignación. Si una cuenta se compromete, el daño queda acotado.
 const ROLES = [
   // code, nombre, global, permisos
   ['platform_admin', 'Admin. de plataforma', 1, ['platform.orgs', 'org.plan', 'users.read']],
