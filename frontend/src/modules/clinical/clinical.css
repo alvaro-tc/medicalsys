@@ -1,0 +1,33 @@
+/* Historia clínica, estudios y profesionales */
+.enc-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.enc-aside { position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow-y: auto; }
+@media (max-width: 1100px) {
+  .enc-layout { grid-template-columns: 1fr; }
+  .enc-aside { position: static; max-height: none; order: -1; }
+}
+.clin-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pre { white-space: pre-wrap; margin: 0; }
+.locked-note.card { border-left: 3px solid var(--accent); padding-left: 16px; }
+
+.study-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 4px; flex-wrap: wrap; counter-reset: st; }
+.study-steps li { flex: 1 1 100px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--muted-soft); color: var(--text-2); font-size: .8rem; text-align: center; border-top: 3px solid var(--border); }
+.study-steps li.done { color: var(--primary); border-top-color: var(--primary); }
+.study-steps li.current { background: var(--primary-soft); color: var(--text); font-weight: 700; border-top-color: var(--primary); }
+
+.icd-results { list-style: none; margin: 6px 0 0; padding: 0; max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.icd-results button { display: flex; gap: 10px; width: 100%; text-align: left; padding: 7px 10px; border: 0; background: none; font: inherit; color: var(--text); cursor: pointer; }
+.icd-results button:hover, .icd-results button[aria-pressed="true"] { background: var(--primary-soft); }
+
+.rx-item { display: grid; grid-template-columns: 2fr 1fr 1fr 1.3fr 1fr auto; gap: 8px; align-items: end; }
+@media (max-width: 760px) { .rx-item { grid-template-columns: 1fr 1fr; } }
+
+.rx-doc { max-width: 760px; margin: 0 auto; }
+.rx-doc header { display: flex; justify-content: space-between; gap: 16px; border-bottom: 2px solid var(--primary); padding-bottom: 10px; margin-bottom: 14px; }
+.rx-doc ol { padding-left: 20px; }
+.rx-doc ol li { margin-bottom: 10px; }
+.rx-sign { margin-top: 60px; display: flex; justify-content: flex-end; }
+.rx-sign div { border-top: 1px solid var(--text); padding-top: 6px; min-width: 240px; text-align: center; }
+@media print {
+  .rx-doc { box-shadow: none; border: 0; max-width: none; }
+  .content { padding: 0; }
+}

@@ -1,0 +1,12 @@
+# PostgreSQL para desarrollo: docker compose up -d
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: medicalsys
+      POSTGRES_PASSWORD: medicalsys
+      POSTGRES_DB: medicalsys
+    ports: ["5433:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+volumes:
+  pgdata:

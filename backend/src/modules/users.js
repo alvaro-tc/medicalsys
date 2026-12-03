@@ -1,0 +1,206 @@
+// Seguridad: cuentas del personal (RF-14, RF-15, RF-16, RF-17, RF-20)
+import { randomInt } from 'node:crypto';
+import { all, get, db, tx, ts, hashPassword, userCode } from '../db.js';
+import { guard, audit, fail, parse, z, zx, orgScope, owned, today } from '../core.js';
+import { assertManageUser, assertAssignRole, assertNoConflict, assignableIds, canManageUser, STATUS_SQL, LIVE } from './roles.js';
+
+const AREA = 'seguridad';
+
+// Contraseña temporal que cumple la regla (mayúscula, minúscula, número, símbolo, 12 caracteres)
+function tempPassword() {
+  const U = 'ABCDEFGHJKLMNPQRSTUVWXYZ', L = 'abcdefghijkmnpqrstuvwxyz', D = '23456789', A = U + L + D;
+  const pick = s => s[randomInt(s.length)];
+  const S = '!#$%*+-=?@', c = [pick(U), pick(L), pick(D), pick(S), ...Array.from({ length: 8 }, () => pick(A))];
+  for (let i = c.length - 1; i > 0; i--) { const j = randomInt(i + 1); [c[i], c[j]] = [c[j], c[i]]; }
+  return c.join('');
+}
+
+async function assertPlanLimit(orgId) {
+  const p = await get(`SELECT p.max_users, p.name, (SELECT COUNT(*) FROM users u WHERE u.org_id=o.id AND u.active=1 AND u.patient_id IS NULL) n
+    FROM organizations o JOIN plans p ON p.id=o.plan_id WHERE o.id=?`, orgId);
+  if (!p) fail(400, 'Organización inválida');
+  if (p.n >= p.max_users) fail(409, `Límite de usuarios del plan ${p.name} alcanzado (${p.max_users})`);
+}
+
+// Verificación de identidad (RF-15): documento o correo registrado
+async function verifyIdentity(req, u, value, action) {
+  const v = String(value || '').trim().toLowerCase();
+  const ok = v && [u.doc_number, u.email].some(x => x && String(x).trim().toLowerCase() === v);
+  if (!ok) {
+    await audit(req, { area: AREA, action, result: 'denied', severity: 'warning', detail: { user_id: u.id, motivo: 'verificación de identidad fallida' } });
+    fail(400, 'La verificación de identidad no coincide con el documento ni con el correo registrado');
+  }
+}
+
+const loadTarget = (req, id) => owned(req, 'users', Number(id));
+const UserBody = {
+  full_name: zx.str(),
+  email: z.string().trim().toLowerCase().email('correo inválido'),   // credencial de acceso
+  doc_number: zx.opt,
+  phone: zx.opt,
+};
+const AssignBody = z.object({
+  role_id: zx.id,
+  valid_from: zx.date.nullish(),
+  valid_to: zx.date.nullish().or(z.literal('')).transform(v => v || null),
+  phi_level: z.coerce.number().int().min(0).max(3).default(1),
+});
+
+async function insertAssignment(req, userId, d) {
+  const from = d.valid_from || today();
+  if (d.valid_to && d.valid_to < from) fail(400, 'La fecha de fin debe ser posterior al inicio');
+  if (d.valid_to && d.valid_to < today()) fail(400, 'La vigencia ya terminó');
+  const { id } = await db().user_roles.create({ data: { user_id: userId, role_id: d.role_id, valid_from: from, valid_to: d.valid_to, phi_level: d.phi_level, assigned_by: req.user.id } });
+  return id;
+}
+
+const rolesOf = userId => all(`SELECT ur.id, ur.role_id, r.code, r.name, ur.valid_from, ur.valid_to, ur.phi_level, ur.revoked_at,
+  ur.created_at, a.full_name assigned_by_name, rv.full_name revoked_by_name, ${STATUS_SQL()} status
+  FROM user_roles ur JOIN roles r ON r.id=ur.role_id LEFT JOIN users a ON a.id=ur.assigned_by LEFT JOIN users rv ON rv.id=ur.revoked_by
+  WHERE ur.user_id=? ORDER BY CASE ${STATUS_SQL()} WHEN 'vigente' THEN 0 WHEN 'programado' THEN 1 ELSE 2 END, ur.valid_from DESC`, userId);
+
+export default async function (app) {
+  app.get('/api/users', { preHandler: guard('users.read') }, async req => {
+    const q = String(req.query.q || '').trim(), status = req.query.status || '';
+    const where = [orgScope(req, 'u')], p = [];
+    if (q) { where.push(`(u.full_name ILIKE ? OR u.code ILIKE ? OR u.email ILIKE ? OR u.doc_number ILIKE ?)`); p.push(...Array(4).fill(`%${q}%`)); }
+    if (status === 'active') where.push('u.active=1 AND u.locked=0');
+    if (status === 'locked') where.push('u.locked=1 AND u.active=1');
+    if (status === 'inactive') where.push('u.active=0');
+    const rows = await all(`SELECT u.id,u.code,u.org_id,o.trade_name org_name,u.username,u.full_name,u.email,u.doc_number,u.phone,u.active,u.locked,u.must_change_pw,u.patient_id,u.created_at,
+      (SELECT string_agg(r.name, ', ') FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND ${LIVE()} AND ur.valid_from<=?) roles
+      FROM users u JOIN organizations o ON o.id=u.org_id WHERE ${where.join(' AND ')} ORDER BY u.active DESC, u.full_name LIMIT 500`, today(), ...p);
+    const ids = await assignableIds(req);
+    for (const r of rows) r.manageable = await canManageUser(req, r.id, ids);
+    return rows;
+  });
+
+  app.get('/api/users/:id', { preHandler: guard('users.read') }, async req => {
+    const t = await loadTarget(req, req.params.id);
+    const u = await get(`SELECT u.id,u.code,u.org_id,o.trade_name org_name,u.username,u.full_name,u.email,u.doc_number,u.phone,u.active,u.locked,u.failed_attempts,u.password_changed_at,
+      u.must_change_pw,u.patient_id,u.created_at FROM users u JOIN organizations o ON o.id=u.org_id WHERE u.id=?`, t.id);
+    u.roles = await rolesOf(u.id);
+    u.self = u.id === req.user.id;
+    u.manageable = await canManageUser(req, u.id);
+    await audit(req, { area: AREA, action: 'ver_usuario', detail: { user_id: u.id } });
+    return u;
+  });
+
+  app.get('/api/users/:id/roles', { preHandler: guard('users.read') }, async req => rolesOf((await loadTarget(req, req.params.id)).id));
+
+  // ───────── Alta (RF-14) ─────────
+  app.post('/api/users', { preHandler: guard('users.manage') }, async req => {
+    const d = parse(z.object({
+      ...UserBody,
+      org_id: zx.id.optional(),
+      role: AssignBody,
+    }), req.body);
+    const orgId = req.user.global && d.org_id ? d.org_id : req.user.org_id;
+    const role = await assertAssignRole(req, { id: null }, d.role.role_id, 'alta_usuario');
+    await assertPlanLimit(orgId);
+    const pw = tempPassword();
+    const id = await tx(async () => {
+      const { id } = await db().users.create({ data: { org_id: orgId, username: d.email, full_name: d.full_name, email: d.email, doc_number: d.doc_number, phone: d.phone,
+        password_hash: hashPassword(pw), must_change_pw: 1, password_changed_at: ts() } });
+      await db().users.update({ where: { id }, data: { code: userCode(id) } });
+      await insertAssignment(req, id, d.role);
+      return id;
+    });
+    await audit(req, { area: AREA, action: 'alta_usuario', severity: 'critical', detail: { user_id: id, email: d.email, org_id: orgId, rol: role.code, phi_level: d.role.phi_level } });
+    return { id, temp_password: pw };
+  });
+
+  app.put('/api/users/:id', { preHandler: guard('users.manage') }, async req => {
+    const t = await loadTarget(req, req.params.id);
+    await assertManageUser(req, t, 'editar_usuario');
+    const d = parse(z.object(UserBody), req.body);
+    await db().users.update({ where: { id: t.id }, data: d });
+    await audit(req, { area: AREA, action: 'editar_usuario', severity: 'warning', detail: { user_id: t.id, antes: { full_name: t.full_name, email: t.email, doc_number: t.doc_number, phone: t.phone }, despues: d } });
+    return { ok: true };
+  });
+
+  app.post('/api/users/:id/deactivate', { preHandler: guard('users.manage') }, async req => {
+    const t = await loadTarget(req, req.params.id);
+    await assertManageUser(req, t, 'baja_usuario');
+    if (!t.active) fail(409, 'La cuenta ya está dada de baja');
+    await db().users.update({ where: { id: t.id }, data: { active: 0, sessions: { deleteMany: {} } } });
+    await audit(req, { area: AREA, action: 'baja_usuario', severity: 'critical', detail: { user_id: t.id, username: t.username } });
+    return { ok: true };
+  });
+
+  app.post('/api/users/:id/reactivate', { preHandler: guard('users.manage') }, async req => {
+    const t = await loadTarget(req, req.params.id);
+    await assertManageUser(req, t, 'reactivar_usuario');
+    if (t.active) fail(409, 'La cuenta ya está activa');
+    if (!t.patient_id) await assertPlanLimit(t.org_id);
+    await db().users.update({ where: { id: t.id }, data: { active: 1 } });
+    await audit(req, { area: AREA, action: 'reactivar_usuario', severity: 'critical', detail: { user_id: t.id, username: t.username } });
+    return { ok: true };
+  });
+
+  // ───────── Desbloqueo / reinicio con verificación de identidad (RF-15) ─────────
+  const Verify = z.object({ verification: z.string().trim().min(1, 'indique documento o correo') });
+  app.post('/api/users/:id/unlock', { preHandler: guard('users.manage') }, async req => {
+    const t = await loadTarget(req, req.params.id);
+    await assertManageUser(req, t, 'desbloquear');
+    const { verification } = parse(Verify, req.body);
+    await verifyIdentity(req, t, verification, 'desbloquear');
+    await db().users.update({ where: { id: t.id }, data: { locked: 0, failed_attempts: 0 } });
+    await audit(req, { area: AREA, action: 'desbloquear', severity: 'critical', detail: { user_id: t.id, username: t.username } });
+    return { ok: true };
+  });
+
+  app.post('/api/users/:id/reset', { preHandler: guard('users.manage') }, async req => {
+    const t = await loadTarget(req, req.params.id);
+    await assertManageUser(req, t, 'reiniciar_acceso');
+    const { verification } = parse(Verify, req.body);
+    await verifyIdentity(req, t, verification, 'reiniciar_acceso');
+    const pw = tempPassword();
+    await db().users.update({ where: { id: t.id }, data: { password_hash: hashPassword(pw), must_change_pw: 1, locked: 0, failed_attempts: 0,
+      password_changed_at: ts(), sessions: { deleteMany: {} } } });
+    await audit(req, { area: AREA, action: 'reiniciar_acceso', severity: 'critical', detail: { user_id: t.id, username: t.username } });
+    return { ok: true, temp_password: pw };
+  });
+
+  // ───────── Roles de la persona (RF-16, RF-17) ─────────
+  app.post('/api/users/:id/roles', { preHandler: guard('roles.assign') }, async req => {
+    const t = await loadTarget(req, req.params.id);
+    await assertManageUser(req, t, 'asignar_rol');
+    const d = parse(AssignBody, req.body);
+    const role = await assertAssignRole(req, t, d.role_id, 'asignar_rol');
+    await assertNoConflict(req, t.id, role, 'asignar_rol');
+    const id = await insertAssignment(req, t.id, d);
+    await audit(req, { area: AREA, action: 'asignar_rol', severity: 'critical', detail: { user_id: t.id, rol: role.code, valid_from: d.valid_from || today(), valid_to: d.valid_to, phi_level: d.phi_level } });
+    return { id };
+  });
+
+  // Editar vigencia e información protegida de una asignación
+  app.put('/api/users/:id/roles/:aid', { preHandler: guard('roles.assign') }, async req => {
+    const t = await loadTarget(req, req.params.id);
+    await assertManageUser(req, t, 'editar_asignacion');
+    const a = await db().user_roles.findFirst({ where: { id: Number(req.params.aid) || 0, user_id: t.id } });
+    if (!a) fail(404, 'Asignación no encontrada');
+    if (a.revoked_at) fail(409, 'La asignación fue revocada: no se puede editar');
+    const role = await assertAssignRole(req, t, a.role_id, 'editar_asignacion');
+    const d = parse(AssignBody.omit({ role_id: true }), req.body);
+    const from = a.valid_from > today() ? (d.valid_from || a.valid_from) : a.valid_from;   // el inicio solo cambia si aún no empezó
+    if (d.valid_to && d.valid_to < from) fail(400, 'La fecha de fin debe ser posterior al inicio');
+    if (d.valid_to && d.valid_to < today()) fail(400, 'Para terminar hoy una asignación, revóquela');
+    await db().user_roles.update({ where: { id: a.id }, data: { valid_from: from, valid_to: d.valid_to, phi_level: d.phi_level } });
+    await audit(req, { area: AREA, action: 'editar_asignacion', severity: 'critical', detail: { user_id: t.id, rol: role.code, assignment_id: a.id,
+      antes: { valid_from: a.valid_from, valid_to: a.valid_to, phi_level: a.phi_level }, despues: { valid_from: from, valid_to: d.valid_to, phi_level: d.phi_level } } });
+    return { ok: true };
+  });
+
+  app.post('/api/users/:id/roles/:aid/revoke', { preHandler: guard('roles.assign') }, async req => {
+    const t = await loadTarget(req, req.params.id);
+    await assertManageUser(req, t, 'revocar_rol');
+    const a = await db().user_roles.findFirst({ where: { id: Number(req.params.aid) || 0, user_id: t.id } });
+    if (!a) fail(404, 'Asignación no encontrada');
+    if (a.revoked_at) fail(409, 'La asignación ya fue revocada');
+    const role = await assertAssignRole(req, t, a.role_id, 'revocar_rol');
+    await db().user_roles.update({ where: { id: a.id }, data: { revoked_at: ts(), revoked_by: req.user.id } });  // permisos se recalculan en cada request
+    await audit(req, { area: AREA, action: 'revocar_rol', severity: 'critical', detail: { user_id: t.id, rol: role.code, assignment_id: a.id } });
+    return { ok: true };
+  });
+}

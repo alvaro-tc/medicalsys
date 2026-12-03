@@ -1,0 +1,560 @@
+// MedicalSys Light — modelo de datos (PostgreSQL + Prisma)
+// Los modelos llevan el nombre de su tabla. Fechas como texto ISO ('YYYY-MM-DD' / 'YYYY-MM-DD HH:MM[:SS]', UTC);
+// banderas como 0/1. Restricciones CHECK, índices parciales y triggers: ver la migración inicial.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────── Plataforma / organización ─────────
+model plans {
+  id             Int             @id @default(autoincrement())
+  name           String
+  max_users      Int
+  max_branches   Int
+  max_storage_mb Int
+  organizations  organizations[]
+}
+
+model organizations {
+  id              Int              @id @default(autoincrement())
+  legal_name      String
+  trade_name      String
+  email           String?
+  timezone        String           @default("America/La_Paz")
+  plan_id         Int
+  storage_used_mb Int              @default(0)
+  active          Int              @default(1)
+  plan            plans            @relation(fields: [plan_id], references: [id])
+  branches        branches[]
+  services        services[]
+  users           users[]
+  patients        patients[]
+  access_requests patient_access[]
+  professionals   professionals[]
+  resources       resources[]
+  absences        absences[]
+  appointments    appointments[]
+  encounters      encounters[]
+  study_orders    study_orders[]
+}
+
+model branches {
+  id            Int                     @id @default(autoincrement())
+  org_id        Int
+  name          String
+  address       String?
+  phone         String?
+  is_main       Int                     @default(0)
+  active        Int                     @default(1)
+  org           organizations           @relation(fields: [org_id], references: [id])
+  professionals professional_branches[]
+  resources     resources[]
+  schedules     schedules[]
+  appointments  appointments[]
+}
+
+model services {
+  id               Int            @id @default(autoincrement())
+  org_id           Int
+  code             String
+  name             String
+  type             String
+  specialty        String?
+  duration_min     Int            @default(30)
+  price_bob        Float
+  requires_consent Int            @default(0)
+  active           Int            @default(1)
+  org              organizations  @relation(fields: [org_id], references: [id])
+  appointments     appointments[]
+
+  @@unique([org_id, code])
+}
+
+// ───────── Seguridad ─────────
+model users {
+  id                  Int       @id @default(autoincrement())
+  code                String?   @unique
+  org_id              Int
+  username            String    @unique
+  full_name           String
+  email               String    @unique
+  doc_number          String?
+  phone               String?
+  password_hash       String
+  password_changed_at String?
+  must_change_pw      Int       @default(1)
+  failed_attempts     Int       @default(0)
+  locked              Int       @default(0)
+  active              Int       @default(1)
+  theme               String    @default("light")
+  patient_id          Int?
+  created_at          String    @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  org                 organizations @relation(fields: [org_id], references: [id])
+  patient             patients?     @relation(fields: [patient_id], references: [id])
+
+  sessions             sessions[]
+  password_history     password_history[]
+  roles                user_roles[]          @relation("user_roles_user")
+  roles_assigned       user_roles[]          @relation("user_roles_assigned_by")
+  roles_revoked        user_roles[]          @relation("user_roles_revoked_by")
+  access_requested     patient_access[]      @relation("access_requested_by")
+  access_revoked       patient_access[]      @relation("access_revoked_by")
+  professional         professionals?
+  appointments_created appointments[]
+  appointment_changes  appointment_history[]
+  records_opened       clinical_records[]
+  allergies_recorded   allergies[]
+  antecedents_recorded antecedents[]
+  encounters_signed    encounters[]          @relation("encounters_signed_by")
+  encounters_voided    encounters[]          @relation("encounters_voided_by")
+  vitals_recorded      vitals[]
+  prescriptions        prescriptions[]
+  studies_requested    study_orders[]        @relation("study_requested_by")
+  studies_resulted     study_orders[]        @relation("study_result_by")
+  study_events         study_order_events[]
+  addendums            addendums[]
+}
+
+model password_history {
+  id            Int    @id @default(autoincrement())
+  user_id       Int
+  password_hash String
+  created_at    String @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  user          users  @relation(fields: [user_id], references: [id])
+}
+
+model sessions {
+  token      String @id
+  user_id    Int
+  expires_at BigInt // epoch ms
+  user       users  @relation(fields: [user_id], references: [id], onDelete: Cascade)
+}
+
+model roles {
+  id          Int                @id @default(autoincrement())
+  code        String             @unique
+  name        String
+  description String?
+  global      Int                @default(0) // 1 = ve todas las organizaciones
+  system      Int                @default(0) // rol semilla, no se elimina
+  permissions role_permissions[]
+  assigns     role_assignable[]  @relation("assignable_by")
+  assigned_by role_assignable[]  @relation("assignable_role")
+  conflicts_a role_conflicts[]   @relation("conflict_a")
+  conflicts_b role_conflicts[]   @relation("conflict_b")
+  users       user_roles[]
+}
+
+model permissions {
+  code  String             @id // area.funcion
+  area  String
+  label String
+  roles role_permissions[]
+}
+
+model role_permissions { // matriz de roles (RF-18)
+  role_id   Int
+  perm_code String
+  role      roles       @relation(fields: [role_id], references: [id], onDelete: Cascade)
+  perm      permissions @relation(fields: [perm_code], references: [code], onDelete: Cascade)
+
+  @@id([role_id, perm_code])
+}
+
+model role_assignable { // qué roles puede asignar cada rol (RF-19)
+  role_id            Int
+  assignable_role_id Int
+  role               roles @relation("assignable_by", fields: [role_id], references: [id], onDelete: Cascade)
+  assignable         roles @relation("assignable_role", fields: [assignable_role_id], references: [id], onDelete: Cascade)
+
+  @@id([role_id, assignable_role_id])
+}
+
+model role_conflicts { // roles incompatibles (RF-19), role_a < role_b
+  role_a Int
+  role_b Int
+  a      roles @relation("conflict_a", fields: [role_a], references: [id], onDelete: Cascade)
+  b      roles @relation("conflict_b", fields: [role_b], references: [id], onDelete: Cascade)
+
+  @@id([role_a, role_b])
+}
+
+model user_roles { // asignaciones con vigencia (RF-16)
+  id          Int     @id @default(autoincrement())
+  user_id     Int
+  role_id     Int
+  valid_from  String  @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD')"))
+  valid_to    String? // NULL = indefinido
+  phi_level   Int     @default(1)
+  assigned_by Int?
+  revoked_at  String?
+  revoked_by  Int?
+  created_at  String  @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  user        users   @relation("user_roles_user", fields: [user_id], references: [id])
+  role        roles   @relation(fields: [role_id], references: [id])
+  assigner    users?  @relation("user_roles_assigned_by", fields: [assigned_by], references: [id])
+  revoker     users?  @relation("user_roles_revoked_by", fields: [revoked_by], references: [id])
+}
+
+// Bitácora encadenada por hash (RF-59..62). Inmutable por trigger.
+model audit_log {
+  id         Int     @id @default(autoincrement())
+  ts         String
+  user_id    Int?
+  username   String?
+  org_id     Int?
+  patient_id Int?
+  area       String
+  action     String
+  result     String
+  severity   String  @default("info")
+  detail     String?
+  ip         String?
+  prev_hash  String
+  hash       String
+
+  @@index([ts])
+}
+
+// ───────── Pacientes ─────────
+model patients {
+  id                 Int                @id @default(autoincrement())
+  org_id             Int
+  doc_type           String             @default("CI")
+  doc_number         String
+  first_name         String
+  last_name          String
+  birth_date         String?
+  sex                String?
+  phone              String?
+  email              String?
+  address            String?
+  emergency_name     String?
+  emergency_phone    String?
+  emergency_relation String?
+  created_at         String             @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  org                organizations      @relation(fields: [org_id], references: [id])
+  accounts           users[]
+  access             patient_access[]
+  appointments       appointments[]
+  record             clinical_records?
+  allergies          allergies[]
+  antecedents        antecedents[]
+  encounters         encounters[]
+  study_orders       study_orders[]
+
+  @@unique([org_id, doc_type, doc_number]) // RF-22
+  @@index([last_name, first_name])
+}
+
+model patient_access { // acceso entre organizaciones (RF-24, RF-25)
+  id                Int           @id @default(autoincrement())
+  patient_id        Int
+  requesting_org_id Int
+  requested_by      Int
+  reason            String?
+  code              String
+  status            String        @default("pending")
+  expires_at        String?
+  created_at        String        @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  confirmed_at      String?
+  revoked_at        String?
+  revoked_by        Int?
+  patient           patients      @relation(fields: [patient_id], references: [id])
+  requesting_org    organizations @relation(fields: [requesting_org_id], references: [id])
+  requester         users         @relation("access_requested_by", fields: [requested_by], references: [id])
+  revoker           users?        @relation("access_revoked_by", fields: [revoked_by], references: [id])
+}
+
+// ───────── Profesionales ─────────
+model specialties {
+  id            Int                        @id @default(autoincrement())
+  name          String                     @unique
+  professionals professional_specialties[]
+}
+
+model professionals {
+  id             Int                        @id @default(autoincrement())
+  org_id         Int
+  user_id        Int                        @unique
+  license_number String // matrícula
+  type           String // medico | enfermeria | laboratorio | otro
+  modality       String                     @default("presencial")
+  active         Int                        @default(1)
+  org            organizations              @relation(fields: [org_id], references: [id])
+  user           users                      @relation(fields: [user_id], references: [id])
+  specialties    professional_specialties[]
+  branches       professional_branches[]
+  schedules      schedules[]
+  absences       absences[]
+  appointments   appointments[]
+  encounters     encounters[]
+}
+
+model professional_specialties {
+  professional_id Int
+  specialty_id    Int
+  professional    professionals @relation(fields: [professional_id], references: [id], onDelete: Cascade)
+  specialty       specialties   @relation(fields: [specialty_id], references: [id])
+
+  @@id([professional_id, specialty_id])
+}
+
+model professional_branches { // centros donde trabaja (RF-43)
+  professional_id Int
+  branch_id       Int
+  professional    professionals @relation(fields: [professional_id], references: [id], onDelete: Cascade)
+  branch          branches      @relation(fields: [branch_id], references: [id])
+
+  @@id([professional_id, branch_id])
+}
+
+// ───────── Agenda ─────────
+model resources {
+  id                     Int            @id @default(autoincrement())
+  org_id                 Int
+  branch_id              Int
+  name                   String
+  kind                   String
+  requires_sterilization Int            @default(0)
+  sterilization_min      Int            @default(0)
+  active                 Int            @default(1)
+  org                    organizations  @relation(fields: [org_id], references: [id])
+  branch                 branches       @relation(fields: [branch_id], references: [id])
+  absences               absences[]
+  appointments           appointments[]
+}
+
+model schedules { // horarios de atención (RF-30)
+  id              Int           @id @default(autoincrement())
+  professional_id Int
+  branch_id       Int
+  weekday         Int // 0 = domingo
+  start_time      String // HH:MM
+  end_time        String
+  slot_minutes    Int           @default(30)
+  capacity        Int           @default(1) // cupos por franja
+  valid_from      String        @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD')"))
+  valid_to        String?
+  professional    professionals @relation(fields: [professional_id], references: [id], onDelete: Cascade)
+  branch          branches      @relation(fields: [branch_id], references: [id])
+}
+
+model absences { // ausencias y bloqueos (RF-31); sin profesional ni recurso = toda la organización
+  id              Int            @id @default(autoincrement())
+  org_id          Int
+  professional_id Int?
+  resource_id     Int?
+  kind            String
+  start_at        String // YYYY-MM-DD HH:MM
+  end_at          String
+  note            String?
+  org             organizations  @relation(fields: [org_id], references: [id])
+  professional    professionals? @relation(fields: [professional_id], references: [id])
+  resource        resources?     @relation(fields: [resource_id], references: [id])
+}
+
+model appointments {
+  id              Int                   @id @default(autoincrement())
+  org_id          Int
+  patient_id      Int
+  branch_id       Int
+  professional_id Int
+  service_id      Int
+  resource_id     Int?
+  start_at        String // YYYY-MM-DD HH:MM
+  end_at          String
+  modality        String                @default("presencial")
+  channel         String                @default("recepcion")
+  status          String                @default("agendada")
+  status_reason   String?
+  created_by      Int?
+  created_at      String                @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  org             organizations         @relation(fields: [org_id], references: [id])
+  patient         patients              @relation(fields: [patient_id], references: [id])
+  branch          branches              @relation(fields: [branch_id], references: [id])
+  professional    professionals         @relation(fields: [professional_id], references: [id])
+  service         services              @relation(fields: [service_id], references: [id])
+  resource        resources?            @relation(fields: [resource_id], references: [id])
+  creator         users?                @relation(fields: [created_by], references: [id])
+  history         appointment_history[]
+  encounters      encounters[]
+
+  @@index([org_id, start_at])
+}
+
+model appointment_history { // RF-29: historial de cambios y reprogramaciones
+  id             Int          @id @default(autoincrement())
+  appointment_id Int
+  ts             String       @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  user_id        Int?
+  action         String // creada | estado | reprogramada
+  from_value     String?
+  to_value       String?
+  reason         String?
+  appointment    appointments @relation(fields: [appointment_id], references: [id])
+  user           users?       @relation(fields: [user_id], references: [id])
+}
+
+// ───────── Historia clínica ─────────
+model clinical_records { // expediente
+  id         Int      @id @default(autoincrement())
+  patient_id Int      @unique
+  opened_at  String   @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  opened_by  Int?
+  patient    patients @relation(fields: [patient_id], references: [id])
+  opener     users?   @relation(fields: [opened_by], references: [id])
+}
+
+model allergies {
+  id          Int      @id @default(autoincrement())
+  patient_id  Int
+  substance   String
+  reaction    String?
+  severity    String   @default("moderada")
+  recorded_by Int?
+  created_at  String   @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  patient     patients @relation(fields: [patient_id], references: [id])
+  recorder    users?   @relation(fields: [recorded_by], references: [id])
+}
+
+model antecedents {
+  id          Int      @id @default(autoincrement())
+  patient_id  Int
+  kind        String
+  description String
+  recorded_by Int?
+  created_at  String   @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  patient     patients @relation(fields: [patient_id], references: [id])
+  recorder    users?   @relation(fields: [recorded_by], references: [id])
+}
+
+model icd10 {
+  code        String      @id
+  description String
+  diagnoses   diagnoses[]
+}
+
+model encounters {
+  id              Int             @id @default(autoincrement())
+  org_id          Int
+  patient_id      Int
+  professional_id Int
+  appointment_id  Int?
+  started_at      String          @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  reason          String?
+  note            String? // nota clínica
+  status          String          @default("abierto")
+  signed_at       String?
+  signed_by       Int?
+  void_reason     String?
+  voided_at       String?
+  voided_by       Int?
+  org             organizations   @relation(fields: [org_id], references: [id])
+  patient         patients        @relation(fields: [patient_id], references: [id])
+  professional    professionals   @relation(fields: [professional_id], references: [id])
+  appointment     appointments?   @relation(fields: [appointment_id], references: [id])
+  signer          users?          @relation("encounters_signed_by", fields: [signed_by], references: [id])
+  voider          users?          @relation("encounters_voided_by", fields: [voided_by], references: [id])
+  vitals          vitals[]
+  diagnoses       diagnoses[]
+  prescriptions   prescriptions[]
+  study_orders    study_orders[]
+  addendums       addendums[]
+}
+
+model vitals {
+  id           Int        @id @default(autoincrement())
+  encounter_id Int
+  recorded_by  Int?
+  recorded_at  String     @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  bp_sys       Int?
+  bp_dia       Int?
+  heart_rate   Int?
+  resp_rate    Int?
+  temp_c       Float?
+  spo2         Int?
+  weight_kg    Float?
+  height_cm    Float?
+  encounter    encounters @relation(fields: [encounter_id], references: [id])
+  recorder     users?     @relation(fields: [recorded_by], references: [id])
+}
+
+model diagnoses {
+  id           Int        @id @default(autoincrement())
+  encounter_id Int
+  icd10_code   String
+  is_primary   Int        @default(0)
+  is_chronic   Int        @default(0)
+  laterality   String     @default("no_aplica")
+  encounter    encounters @relation(fields: [encounter_id], references: [id])
+  icd10        icd10      @relation(fields: [icd10_code], references: [code])
+}
+
+model prescriptions {
+  id           Int                  @id @default(autoincrement())
+  encounter_id Int
+  notes        String?
+  created_by   Int?
+  created_at   String               @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  encounter    encounters           @relation(fields: [encounter_id], references: [id])
+  creator      users?               @relation(fields: [created_by], references: [id])
+  items        prescription_items[]
+}
+
+model prescription_items {
+  id              Int           @id @default(autoincrement())
+  prescription_id Int
+  medication      String
+  dose            String
+  route           String // oral | IV | IM | SC | tópica | inhalada | otra
+  frequency       String?
+  duration        String?
+  prescription    prescriptions @relation(fields: [prescription_id], references: [id], onDelete: Cascade)
+}
+
+model study_orders {
+  id           Int                  @id @default(autoincrement())
+  org_id       Int
+  encounter_id Int?
+  patient_id   Int
+  study        String
+  priority     String               @default("rutina")
+  status       String               @default("solicitada")
+  requested_by Int?
+  requested_at String               @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  result_text  String?
+  result_at    String?
+  result_by    Int?
+  org          organizations        @relation(fields: [org_id], references: [id])
+  encounter    encounters?          @relation(fields: [encounter_id], references: [id])
+  patient      patients             @relation(fields: [patient_id], references: [id])
+  requester    users?               @relation("study_requested_by", fields: [requested_by], references: [id])
+  resulter     users?               @relation("study_result_by", fields: [result_by], references: [id])
+  events       study_order_events[]
+}
+
+model study_order_events { // RF-41: seguimiento del estado
+  id       Int          @id @default(autoincrement())
+  order_id Int
+  status   String
+  ts       String       @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  user_id  Int?
+  order    study_orders @relation(fields: [order_id], references: [id])
+  user     users?       @relation(fields: [user_id], references: [id])
+}
+
+model addendums {
+  id           Int        @id @default(autoincrement())
+  encounter_id Int
+  text         String
+  created_by   Int?
+  created_at   String     @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  encounter    encounters @relation(fields: [encounter_id], references: [id])
+  creator      users?     @relation(fields: [created_by], references: [id])
+}

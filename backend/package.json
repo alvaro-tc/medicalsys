@@ -1,0 +1,35 @@
+{
+  "name": "backend",
+  "version": "1.0.0",
+  "description": "MedicalSys Light API: Fastify + PostgreSQL (Prisma)",
+  "main": "src/server.js",
+  "scripts": {
+    "migrate": "prisma migrate deploy",
+    "prestart": "prisma migrate deploy",
+    "start": "node src/server.js",
+    "predev": "prisma migrate deploy",
+    "dev": "node --watch src/server.js",
+    "reset": "prisma migrate reset --force",
+    "pretest": "node --import ./test/env.js node_modules/prisma/build/index.js migrate deploy",
+    "test": "node --import ./test/env.js --test --test-concurrency=1 test/*.test.js",
+    "postinstall": "prisma generate"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/static": "^11.0.0",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "fastify": "^5.12.8",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "prisma": "^7.10.1"
+  },
+  "overrides": {
+    "effect": "^3.22.1"
+  }
+}
