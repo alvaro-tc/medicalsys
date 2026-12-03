@@ -17,6 +17,11 @@ const rids = Object.fromEntries((await all('SELECT code, id FROM roles')).map(r 
 const uid = u => uids[u];
 const rid = c => rids[c];
 const lastAudit = () => get('SELECT * FROM audit_log ORDER BY id DESC LIMIT 1');
+// Edición unificada de una persona: sus datos actuales + el rol indicado
+async function setRole(s, user, role) {
+  const u = await get('SELECT full_name, email FROM users WHERE id=?', uid(user));
+  return s('PUT', `/api/users/${uid(user)}`, { full_name: u.full_name, email: u.email, role });
+}
 
 test('acceso por correo electrónico (el nombre de usuario ya no sirve)', async () => {
   const byUser = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'admin', password: 'Medical2026!' } });
@@ -47,7 +52,7 @@ test('cada rol solo entra a los módulos de sus permisos', async () => {
     ['org.plan', '/api/plan'], ['portal.access', '/api/portal/access'], ['patients.cross', '/api/access'],
     [['users.read', 'roles.assign', 'roles.manage'], '/api/roles/matrix'],
   ];
-  const users = { plataforma: 'platform_admin', seguridad: 'security_officer', admin: 'org_admin', auditor: 'auditor_internal', auditorext: 'auditor_external',
+  const users = { plataforma: 'platform_admin', osi: 'security_officer', admin: 'org_admin', auditor: 'auditor_internal', auditorext: 'auditor_external',
     medico: 'doctor', enfermeria: 'nurse', laboratorio: 'lab', recepcion: 'reception', pasante: 'intern', paciente: 'patient' };
   for (const [user, code] of Object.entries(users)) {
     const perms = (await all('SELECT perm_code p FROM role_permissions WHERE role_id=?', rid(code))).map(x => x.p);
@@ -67,24 +72,24 @@ test('cada rol solo entra a los módulos de sus permisos', async () => {
 
 test('RF-17: sin autogestión; solo se gestiona lo que los propios roles pueden asignar', async () => {
   const admin = await login('admin');
-  assert.equal((await admin('POST', `/api/users/${uid('admin')}/roles`, { role_id: rid('doctor') })).statusCode, 403);
+  assert.equal((await setRole(admin, 'admin', { role_id: rid('doctor') })).statusCode, 403);
   assert.equal((await admin('POST', `/api/users/${uid('admin')}/deactivate`)).statusCode, 403);
   // el oficial de seguridad tiene un rol que el admin no gestiona
-  assert.equal((await admin('PUT', `/api/users/${uid('seguridad')}`, { full_name: 'X', email: 'x@x.bo' })).statusCode, 403);
+  assert.equal((await admin('PUT', `/api/users/${uid('osi')}`, { full_name: 'X', email: 'x@x.bo' })).statusCode, 403);
   // roles que el admin no puede asignar
-  assert.equal((await admin('POST', `/api/users/${uid('medico')}/roles`, { role_id: rid('org_admin') })).statusCode, 403);
-  assert.equal((await admin('POST', `/api/users/${uid('medico')}/roles`, { role_id: rid('auditor_internal') })).statusCode, 403);
-  const ok = await admin('POST', `/api/users/${uid('pasante')}/roles`, { role_id: rid('lab'), phi_level: 1 });
+  assert.equal((await setRole(admin, 'medico', { role_id: rid('org_admin') })).statusCode, 403);
+  assert.equal((await setRole(admin, 'medico', { role_id: rid('auditor_internal') })).statusCode, 403);
+  const ok = await setRole(admin, 'pasante', { role_id: rid('lab'), phi_level: 1 });
   assert.equal(ok.statusCode, 200, ok.body);
   assert.ok((await all(`SELECT * FROM audit_log WHERE area='seguridad' AND result='denied'`)).length >= 4);
   // matriz: no se editan roles propios ni no gestionados
-  const sec = await login('seguridad');
+  const sec = await login('osi');
   assert.equal((await sec('PUT', '/api/roles/matrix', { grants: { [rid('platform_admin')]: [] } })).statusCode, 403);
   assert.equal((await sec('PUT', '/api/roles/matrix', { grants: { [rid('security_officer')]: [] } })).statusCode, 403);
 });
 
 test('segregación: la matriz no permite crear un "admin con acceso a todo"', async () => {
-  const sec = await login('seguridad');
+  const sec = await login('osi');
   const m = (await sec('GET', '/api/roles/matrix')).json();
   const orgAdmin = m.grants[rid('org_admin')];
   // admin de organización + auditoría → rechazado y sin cambios
@@ -99,30 +104,37 @@ test('segregación: la matriz no permite crear un "admin con acceso a todo"', as
   assert.equal((await sec('PUT', '/api/roles/matrix', { grants: { [rid('reception')]: rec } })).statusCode, 200);
 });
 
-test('conflicto de roles (segregación de funciones)', async () => {
-  const sec = await login('seguridad');
-  assert.equal((await sec('POST', `/api/users/${uid('medico')}/roles`, { role_id: rid('patient') })).statusCode, 409);
-  // conflicto por permisos: enfermería (clínica) + admin de organización (administra accesos)
-  const pc = await sec('POST', `/api/users/${uid('enfermeria')}/roles`, { role_id: rid('org_admin') });
-  assert.equal(pc.statusCode, 409);
-  assert.match(pc.json().error, /Historia clínica/);
-  // conflicto también contra roles programados
-  const p = await sec('POST', `/api/users/${uid('laboratorio')}/roles`, { role_id: rid('org_admin'), valid_from: '2099-01-01' });
-  assert.equal(p.statusCode, 200, p.body);
-  assert.equal((await sec('POST', `/api/users/${uid('laboratorio')}/roles`, { role_id: rid('auditor_internal') })).statusCode, 409);
+test('una persona, un rol a la vez: al editarla se cambia su rol, no se suman', async () => {
+  const sec = await login('osi');
+  const id = uid('enfermeria');
+  const r = await setRole(sec, 'enfermeria', { role_id: rid('lab'), phi_level: 1 });
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal((await lastAudit()).action, 'cambiar_rol');
+  const live = await all('SELECT role_id FROM user_roles WHERE user_id=? AND revoked_at IS NULL', id);
+  assert.deepEqual(live.map(x => x.role_id), [rid('lab')]);
+  // el rol anterior queda en el historial como revocado
+  assert.ok(await get('SELECT 1 x FROM user_roles WHERE user_id=? AND role_id=? AND revoked_at IS NOT NULL', id, rid('nurse')));
+  const u = (await sec('GET', `/api/users/${id}`)).json();
+  assert.equal(u.role.role_id, rid('lab'));
+  // la base de datos tampoco admite un segundo rol sin revocar
+  await assert.rejects(prisma.user_roles.create({ data: { user_id: id, role_id: rid('nurse') } }));
+  // ya no existe el endpoint para sumar roles ni la tabla de roles incompatibles
+  assert.equal((await sec('POST', `/api/users/${id}/roles`, { role_id: rid('nurse') })).statusCode, 404);
+  assert.equal((await get(`SELECT to_regclass('role_conflicts')::text t`)).t, null);
+  // vuelve a su rol original
+  assert.equal((await setRole(sec, 'enfermeria', { role_id: rid('nurse'), phi_level: 2 })).statusCode, 200);
 });
 
 test('creación, modificación y eliminación de un rol nuevo', async () => {
-  const sec = await login('seguridad');
+  const sec = await login('osi');
   const perms = ['agenda.read_all', 'patients.read'];
-  const c = await sec('POST', '/api/roles', { code: 'call_center', name: 'Call center', description: 'Agenda telefónica', permissions: perms, conflicts: [rid('auditor_internal')] });
+  const c = await sec('POST', '/api/roles', { code: 'call_center', name: 'Call center', description: 'Agenda telefónica', permissions: perms });
   assert.equal(c.statusCode, 200, c.body);
   const id = c.json().id;
   assert.equal((await lastAudit()).action, 'crear_rol');
   let role = (await sec('GET', `/api/roles/${id}`)).json();
   assert.deepEqual(role.permissions.sort(), perms);
   assert.equal(role.editable, true, 'quien lo crea puede gestionarlo');
-  assert.deepEqual(role.conflicts, [rid('auditor_internal')]);
   // código duplicado y combinación prohibida
   assert.equal((await sec('POST', '/api/roles', { code: 'call_center', name: 'X' })).statusCode, 409);
   assert.equal((await sec('POST', '/api/roles', { code: 'super', name: 'Super', permissions: ['users.manage', 'audit.export'] })).statusCode, 400);
@@ -137,7 +149,7 @@ test('creación, modificación y eliminación de un rol nuevo', async () => {
   assert.equal(role.name, 'Centro de llamadas');
   assert.ok(role.permissions.includes('agenda.write'));
   // asignarlo: la persona obtiene exactamente esos permisos
-  const a = await sec('POST', `/api/users/${uid('medica2')}/roles`, { role_id: id });
+  const a = await setRole(sec, 'medica2', { role_id: id });
   assert.equal(a.statusCode, 200, a.body);
   // en uso: no se elimina
   assert.equal((await sec('DELETE', `/api/roles/${id}`)).statusCode, 409);
@@ -163,7 +175,7 @@ test('edición de cuenta, correo y asignación de rol', async () => {
   assert.equal((await admin('PUT', `/api/users/${id}`, { full_name: 'X', email: 'medica2@medicalsys.bo' })).statusCode, 409);
   // editar vigencia e información protegida
   const a = (await get('SELECT id FROM user_roles WHERE user_id=? AND revoked_at IS NULL', id)).id;
-  const r = await admin('PUT', `/api/users/${id}/roles/${a}`, { valid_to: '2099-12-31', phi_level: 2 });
+  const r = await setRole(admin, 'medico', { role_id: rid('doctor'), valid_to: '2099-12-31', phi_level: 2 });
   assert.equal(r.statusCode, 200, r.body);
   const row = (await get('SELECT valid_to, phi_level FROM user_roles WHERE id=?', a));
   assert.deepEqual({ ...row }, { valid_to: '2099-12-31', phi_level: 2 });
@@ -171,7 +183,7 @@ test('edición de cuenta, correo y asignación de rol', async () => {
   // la lista marca quién es gestionable
   const list = (await admin('GET', '/api/users')).json();
   assert.equal(list.find(x => x.id === id).manageable, true);
-  assert.equal(list.find(x => x.id === uid('seguridad')).manageable, false);
+  assert.equal(list.find(x => x.id === uid('osi')).manageable, false);
   assert.equal(list.find(x => x.id === uid('admin')).manageable, false);
   // datos propios
   const me = await login('pasante');
@@ -218,10 +230,10 @@ test('la bitácora queda íntegra tras todas las operaciones', async () => {
   const v = (await a('POST', '/api/audit/verify')).json();
   assert.equal(v.ok, true, JSON.stringify(v));
   assert.ok(v.checked > 50);
-  for (const action of ['crear_rol', 'editar_rol', 'eliminar_rol', 'matriz_permisos', 'editar_usuario', 'editar_asignacion', 'asignar_rol', 'alta_usuario', 'baja_usuario', 'desbloquear', 'editar_mi_cuenta', 'login', 'bloqueo'])
+  for (const action of ['crear_rol', 'editar_rol', 'eliminar_rol', 'matriz_permisos', 'editar_usuario', 'editar_asignacion', 'cambiar_rol', 'alta_usuario', 'baja_usuario', 'desbloquear', 'editar_mi_cuenta', 'login', 'bloqueo'])
     assert.ok((await get('SELECT 1 x FROM audit_log WHERE action=?', action)), `falta evento ${action}`);
   // el oficial de seguridad ya no audita (segregación)
-  const sec = await login('seguridad');
+  const sec = await login('osi');
   assert.equal((await sec('GET', '/api/audit')).statusCode, 403);
 });
 

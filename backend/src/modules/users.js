@@ -2,7 +2,7 @@
 import { randomInt } from 'node:crypto';
 import { all, get, db, tx, ts, hashPassword, userCode } from '../db.js';
 import { guard, audit, fail, parse, z, zx, orgScope, owned, today } from '../core.js';
-import { assertManageUser, assertAssignRole, assertNoConflict, assignableIds, canManageUser, STATUS_SQL, LIVE } from './roles.js';
+import { assertManageUser, assertAssignRole, assignableIds, canManageUser, STATUS_SQL, LIVE } from './roles.js';
 
 const AREA = 'seguridad';
 
@@ -79,7 +79,8 @@ export default async function (app) {
     const t = await loadTarget(req, req.params.id);
     const u = await get(`SELECT u.id,u.code,u.org_id,o.trade_name org_name,u.username,u.full_name,u.email,u.doc_number,u.phone,u.active,u.locked,u.failed_attempts,u.password_changed_at,
       u.must_change_pw,u.patient_id,u.created_at FROM users u JOIN organizations o ON o.id=u.org_id WHERE u.id=?`, t.id);
-    u.roles = await rolesOf(u.id);
+    u.roles = await rolesOf(u.id);                                   // historial
+    u.role = u.roles.find(r => r.status !== 'vencido') ?? null;      // una persona, un rol a la vez
     u.self = u.id === req.user.id;
     u.manageable = await canManageUser(req, u.id);
     await audit(req, { area: AREA, action: 'ver_usuario', detail: { user_id: u.id } });
@@ -110,12 +111,39 @@ export default async function (app) {
     return { id, temp_password: pw };
   });
 
+  // Edición unificada: datos de la cuenta y, opcionalmente, su único rol (cambio o vigencia)
   app.put('/api/users/:id', { preHandler: guard('users.manage') }, async req => {
     const t = await loadTarget(req, req.params.id);
     await assertManageUser(req, t, 'editar_usuario');
-    const d = parse(z.object(UserBody), req.body);
-    await db().users.update({ where: { id: t.id }, data: d });
-    await audit(req, { area: AREA, action: 'editar_usuario', severity: 'warning', detail: { user_id: t.id, antes: { full_name: t.full_name, email: t.email, doc_number: t.doc_number, phone: t.phone }, despues: d } });
+    const d = parse(z.object({ ...UserBody, role: AssignBody.optional() }), req.body);
+    const { role: r, ...data } = d;
+    let change = null;
+    if (r) {
+      if (!req.user.perms.includes('roles.assign')) fail(403, 'No tiene permiso para cambiar roles');
+      const role = await assertAssignRole(req, t, r.role_id, 'cambiar_rol');
+      const cur = await db().user_roles.findFirst({ where: { user_id: t.id, revoked_at: null }, orderBy: { id: 'desc' } });
+      if (cur && cur.role_id === role.id && !(cur.valid_to && cur.valid_to < today())) {
+        const from = cur.valid_from > today() ? (r.valid_from || cur.valid_from) : cur.valid_from;   // el inicio solo cambia si aún no empezó
+        if (r.valid_to && r.valid_to < from) fail(400, 'La fecha de fin debe ser posterior al inicio');
+        if (r.valid_to && r.valid_to < today()) fail(400, 'La vigencia hasta no puede ser anterior a hoy');
+        if (from !== cur.valid_from || r.valid_to !== cur.valid_to || r.phi_level !== cur.phi_level)
+          change = { action: 'editar_asignacion', apply: () => db().user_roles.update({ where: { id: cur.id }, data: { valid_from: from, valid_to: r.valid_to, phi_level: r.phi_level } }),
+            detail: { rol: role.code, antes: { valid_from: cur.valid_from, valid_to: cur.valid_to, phi_level: cur.phi_level }, despues: { valid_from: from, valid_to: r.valid_to, phi_level: r.phi_level } } };
+      } else {
+        const prev = cur && await db().roles.findUnique({ where: { id: cur.role_id } });
+        change = { action: 'cambiar_rol', detail: { antes: prev?.code ?? null, despues: role.code, valid_from: r.valid_from || today(), valid_to: r.valid_to, phi_level: r.phi_level },
+          apply: async () => {   // el rol anterior queda revocado en el historial
+            await db().user_roles.updateMany({ where: { user_id: t.id, revoked_at: null }, data: { revoked_at: ts(), revoked_by: req.user.id } });
+            await insertAssignment(req, t.id, r);   // los permisos se recalculan en cada request
+          } };
+      }
+    }
+    await tx(async () => {
+      await db().users.update({ where: { id: t.id }, data });
+      if (change) await change.apply();
+    });
+    await audit(req, { area: AREA, action: 'editar_usuario', severity: 'warning', detail: { user_id: t.id, antes: { full_name: t.full_name, email: t.email, doc_number: t.doc_number, phone: t.phone }, despues: data } });
+    if (change) await audit(req, { area: AREA, action: change.action, severity: 'critical', detail: { user_id: t.id, ...change.detail } });
     return { ok: true };
   });
 
@@ -160,47 +188,5 @@ export default async function (app) {
       password_changed_at: ts(), sessions: { deleteMany: {} } } });
     await audit(req, { area: AREA, action: 'reiniciar_acceso', severity: 'critical', detail: { user_id: t.id, username: t.username } });
     return { ok: true, temp_password: pw };
-  });
-
-  // ───────── Roles de la persona (RF-16, RF-17) ─────────
-  app.post('/api/users/:id/roles', { preHandler: guard('roles.assign') }, async req => {
-    const t = await loadTarget(req, req.params.id);
-    await assertManageUser(req, t, 'asignar_rol');
-    const d = parse(AssignBody, req.body);
-    const role = await assertAssignRole(req, t, d.role_id, 'asignar_rol');
-    await assertNoConflict(req, t.id, role, 'asignar_rol');
-    const id = await insertAssignment(req, t.id, d);
-    await audit(req, { area: AREA, action: 'asignar_rol', severity: 'critical', detail: { user_id: t.id, rol: role.code, valid_from: d.valid_from || today(), valid_to: d.valid_to, phi_level: d.phi_level } });
-    return { id };
-  });
-
-  // Editar vigencia e información protegida de una asignación
-  app.put('/api/users/:id/roles/:aid', { preHandler: guard('roles.assign') }, async req => {
-    const t = await loadTarget(req, req.params.id);
-    await assertManageUser(req, t, 'editar_asignacion');
-    const a = await db().user_roles.findFirst({ where: { id: Number(req.params.aid) || 0, user_id: t.id } });
-    if (!a) fail(404, 'Asignación no encontrada');
-    if (a.revoked_at) fail(409, 'La asignación fue revocada: no se puede editar');
-    const role = await assertAssignRole(req, t, a.role_id, 'editar_asignacion');
-    const d = parse(AssignBody.omit({ role_id: true }), req.body);
-    const from = a.valid_from > today() ? (d.valid_from || a.valid_from) : a.valid_from;   // el inicio solo cambia si aún no empezó
-    if (d.valid_to && d.valid_to < from) fail(400, 'La fecha de fin debe ser posterior al inicio');
-    if (d.valid_to && d.valid_to < today()) fail(400, 'Para terminar hoy una asignación, revóquela');
-    await db().user_roles.update({ where: { id: a.id }, data: { valid_from: from, valid_to: d.valid_to, phi_level: d.phi_level } });
-    await audit(req, { area: AREA, action: 'editar_asignacion', severity: 'critical', detail: { user_id: t.id, rol: role.code, assignment_id: a.id,
-      antes: { valid_from: a.valid_from, valid_to: a.valid_to, phi_level: a.phi_level }, despues: { valid_from: from, valid_to: d.valid_to, phi_level: d.phi_level } } });
-    return { ok: true };
-  });
-
-  app.post('/api/users/:id/roles/:aid/revoke', { preHandler: guard('roles.assign') }, async req => {
-    const t = await loadTarget(req, req.params.id);
-    await assertManageUser(req, t, 'revocar_rol');
-    const a = await db().user_roles.findFirst({ where: { id: Number(req.params.aid) || 0, user_id: t.id } });
-    if (!a) fail(404, 'Asignación no encontrada');
-    if (a.revoked_at) fail(409, 'La asignación ya fue revocada');
-    const role = await assertAssignRole(req, t, a.role_id, 'revocar_rol');
-    await db().user_roles.update({ where: { id: a.id }, data: { revoked_at: ts(), revoked_by: req.user.id } });  // permisos se recalculan en cada request
-    await audit(req, { area: AREA, action: 'revocar_rol', severity: 'critical', detail: { user_id: t.id, rol: role.code, assignment_id: a.id } });
-    return { ok: true };
   });
 }

@@ -1,7 +1,7 @@
 // Seguridad: roles, matriz de permisos, comparación (RF-17..RF-20). Helpers de RF-17 exportados para users.js.
 // Jerarquía sin niveles: una persona gestiona solo los roles que sus propios roles pueden asignar (role_assignable),
-// nunca los suyos. Segregación: role_conflicts (entre roles) + PERM_CONFLICTS (entre permisos, ver db.js).
-import { all, get, db, tx, permConflict } from '../db.js';
+// nunca los suyos. Cada persona tiene un solo rol a la vez; la segregación se planifica en el rol (PERM_CONFLICTS, ver db.js).
+import { all, db, tx, permConflict } from '../db.js';
 import { guard, audit, fail, parse, z, zx, today } from '../core.js';
 
 const AREA = 'seguridad';
@@ -49,24 +49,7 @@ export async function assertAssignRole(req, target, roleId, action) {
   return role;
 }
 
-// Permisos efectivos de una persona (roles vigentes o programados), opcionalmente excluyendo una asignación o un rol
-const livePerms = async (userId, exceptRole = 0) => (await all(`SELECT DISTINCT rp.perm_code p FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id
-  WHERE ur.user_id=? AND ur.role_id<>? AND ${LIVE()}`, userId, exceptRole)).map(r => r.p);
 const rolePerms = async roleId => (await db().role_permissions.findMany({ where: { role_id: roleId } })).map(r => r.perm_code);
-
-// Conflictos de segregación contra roles vigentes o programados del usuario
-export async function assertNoConflict(req, userId, role, action) {
-  const c = await get(`SELECT r.name FROM user_roles ur JOIN roles r ON r.id=ur.role_id
-    JOIN role_conflicts rc ON (rc.role_a=ur.role_id AND rc.role_b=?) OR (rc.role_b=ur.role_id AND rc.role_a=?)
-    WHERE ur.user_id=? AND ${LIVE()} LIMIT 1`, role.id, role.id, userId);
-  const pc = !c && permConflict([...await livePerms(userId), ...await rolePerms(role.id)]);
-  if (c || pc) {
-    await audit(req, { area: AREA, action, result: 'denied', severity: 'critical', detail: { user_id: userId, role_id: role.id, conflicto: c?.name ?? pc } });
-    fail(409, c ? `El rol "${role.name}" no se puede combinar con "${c.name}" (segregación de funciones)` : `Segregación de funciones: ${pc}`);
-  }
-  if (await get(`SELECT 1 x FROM user_roles ur WHERE ur.user_id=? AND ur.role_id=? AND ${LIVE()}`, userId, role.id))
-    fail(409, `El usuario ya tiene el rol "${role.name}" vigente o programado`);
-}
 
 async function assertEditRole(req, role, action, ids) {
   ids ??= await assignableIds(req);
@@ -76,7 +59,7 @@ async function assertEditRole(req, role, action, ids) {
   }
 }
 
-// Reemplaza los permisos de un rol validando segregación (en el rol y en cada persona que lo tiene). Dentro de tx.
+// Reemplaza los permisos de un rol validando segregación dentro del rol. Dentro de tx.
 const VALID = async () => new Set((await db().permissions.findMany({ select: { code: true } })).map(p => p.code));
 async function applyPerms(role, perms, valid) {
   valid ??= await VALID();
@@ -89,10 +72,6 @@ async function applyPerms(role, perms, valid) {
   if (!added.length && !removed.length) return null;
   await db().role_permissions.deleteMany({ where: { role_id: role.id, perm_code: { in: removed } } });
   await db().role_permissions.createMany({ data: added.map(perm_code => ({ role_id: role.id, perm_code })) });
-  for (const { user_id, full_name } of await all(`SELECT DISTINCT ur.user_id, u.full_name FROM user_roles ur JOIN users u ON u.id=ur.user_id WHERE ur.role_id=? AND ${LIVE()}`, role.id)) {
-    const c = permConflict(await livePerms(user_id));
-    if (c) fail(409, `${full_name} tiene el rol "${role.name}" y quedaría con ${c}`);
-  }
   return { role: role.code, added, removed };
 }
 
@@ -113,7 +92,7 @@ async function matrix(req) {
 
 function roleIds(list) { return [...new Set((list || []).map(Number))].filter(Boolean); }
 
-async function saveRelations(req, roleId, assignable, conflicts) {
+async function saveRelations(req, roleId, assignable) {
   if (assignable) {
     if (assignable.includes(roleId)) fail(400, 'Un rol no puede asignarse a sí mismo');
     const mine = await assignableIds(req);
@@ -124,12 +103,6 @@ async function saveRelations(req, roleId, assignable, conflicts) {
     await db().role_assignable.deleteMany({ where: { role_id: roleId } });
     await db().role_assignable.createMany({ data: assignable.map(a => ({ role_id: roleId, assignable_role_id: a })) });
   }
-  if (conflicts) {
-    if (conflicts.includes(roleId)) fail(400, 'Un rol no puede ser incompatible consigo mismo');
-    if (await db().roles.count({ where: { id: { in: conflicts } } }) !== conflicts.length) fail(400, 'Rol incompatible inválido');
-    await db().role_conflicts.deleteMany({ where: { OR: [{ role_a: roleId }, { role_b: roleId }] } });
-    await db().role_conflicts.createMany({ data: conflicts.map(c => ({ role_a: Math.min(roleId, c), role_b: Math.max(roleId, c) })) });
-  }
 }
 
 const RoleBody = z.object({
@@ -138,7 +111,6 @@ const RoleBody = z.object({
   description: zx.opt,
   global: zx.bool.optional().default(false),
   assignable: z.array(zx.id).optional(),
-  conflicts: z.array(zx.id).optional(),
   permissions: z.array(z.string()).optional(),
 });
 
@@ -220,7 +192,6 @@ ${rows.join('\n')}
     role.editable = (await assignableIds(req)).has(role.id);
     role.permissions = await rolePerms(role.id);
     role.assignable = (await db().role_assignable.findMany({ where: { role_id: role.id } })).map(r => r.assignable_role_id);
-    role.conflicts = (await db().role_conflicts.findMany({ where: { OR: [{ role_a: role.id }, { role_b: role.id }] } })).map(r => r.role_a === role.id ? r.role_b : r.role_a);
     role.uses = await db().user_roles.count({ where: { role_id: role.id } });
     role.users = await all(`SELECT ur.id, ur.user_id, u.username, u.email, u.full_name, ur.valid_from, ur.valid_to, ur.phi_level, ${STATUS_SQL()} status
       FROM user_roles ur JOIN users u ON u.id=ur.user_id WHERE ur.role_id=? AND ${req.user.global ? '1=1' : `u.org_id=${Number(req.user.org_id)}`}
@@ -236,11 +207,11 @@ ${rows.join('\n')}
       // quien lo crea (vía sus roles con roles.manage) queda habilitado para asignarlo y gestionarlo
       const managers = await db().role_permissions.findMany({ where: { role_id: { in: req.user.roles.map(r => r.id) }, perm_code: 'roles.manage' } });
       await db().role_assignable.createMany({ data: managers.map(m => ({ role_id: m.role_id, assignable_role_id: id })) });
-      await saveRelations(req, id, roleIds(d.assignable), roleIds(d.conflicts));
+      await saveRelations(req, id, roleIds(d.assignable));
       if (d.permissions) await applyPerms({ id, code: d.code, name: d.name }, d.permissions);
       return id;
     });
-    await audit(req, { area: AREA, action: 'crear_rol', severity: 'critical', detail: { id, code: d.code, global: d.global, permisos: d.permissions, assignable: d.assignable, conflicts: d.conflicts } });
+    await audit(req, { area: AREA, action: 'crear_rol', severity: 'critical', detail: { id, code: d.code, global: d.global, permisos: d.permissions, assignable: d.assignable } });
     return { id };
   });
 
@@ -253,7 +224,7 @@ ${rows.join('\n')}
     if (role.system && d.code !== role.code) fail(400, 'No se puede cambiar el código de un rol del sistema');
     const perms = await tx(async () => {
       await db().roles.update({ where: { id: role.id }, data: { code: d.code, name: d.name, description: d.description, global: d.global ? 1 : 0 } });
-      await saveRelations(req, role.id, d.assignable && roleIds(d.assignable), d.conflicts && roleIds(d.conflicts));
+      await saveRelations(req, role.id, d.assignable && roleIds(d.assignable));
       return d.permissions ? applyPerms({ ...role, name: d.name }, d.permissions) : null;
     });
     await audit(req, { area: AREA, action: 'editar_rol', severity: 'critical', detail: { id: role.id, antes: { code: role.code, name: role.name, description: role.description, global: role.global }, despues: { ...d, permissions: undefined }, permisos: perms } });

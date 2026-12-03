@@ -4,11 +4,21 @@ import { useNavigate, useParams, Link } from 'react-router-dom';
 import { useAuth } from '../../lib/auth.jsx';
 import { api, qs } from '../../lib/api.js';
 import { fmt, todayISO } from '../../lib/format.js';
-import { useApi, Async, Table, Modal, useConfirm, Tabs, Field, Select, Badge, Alert, Button, Card, PageHeader, attempt, toast } from '../../components/ui.jsx';
+import { useApi, Async, Table, Modal, useConfirm, Tabs, Field, Select, Badge, Alert, Button, Card, PageHeader, Loading, attempt, toast } from '../../components/ui.jsx';
 
-export const PHI = [[0, '0 · Ninguno'], [1, '1 · Básico'], [2, '2 · Clínico'], [3, '3 · Sensible']];
-export const STATUS_TONE = { vigente: 'ok', programado: 'warn', vencido: 'muted' };
+const PHI = [[0, '0 · Ninguno'], [1, '1 · Básico'], [2, '2 · Clínico'], [3, '3 · Sensible']];
+const STATUS_TONE = { vigente: 'ok', programado: 'warn', vencido: 'muted' };
 const STATUS_LABEL = { vigente: 'Vigente', programado: 'Programado', vencido: 'Vencido' };
+const vigencia = a => `${fmt.date(a.valid_from)} → ${a.valid_to ? fmt.date(a.valid_to) : 'indefinido'}`;
+
+// Rol actual: nombre + estado + vigencia + información protegida
+function RoleSummary({ a }) {
+  if (!a) return <span className="muted">Sin rol asignado</span>;
+  return <span className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+    <b>{a.name}</b><Badge tone={STATUS_TONE[a.status]}>{STATUS_LABEL[a.status]}</Badge>
+    <span className="muted small">{vigencia(a)} · Info. protegida {PHI[a.phi_level]?.[1]}</span>
+  </span>;
+}
 
 export function AccountStatus({ u }) {
   if (!u.active) return <Badge tone="muted">Baja</Badge>;
@@ -51,12 +61,53 @@ function UserFields({ u = {} }) {
   </>;
 }
 
-// Edición de datos de la cuenta (nombre, correo de acceso, documento, teléfono)
-function EditUser({ u, onClose, onSaved }) {
-  return <Modal open={!!u} title={`Editar cuenta${u ? ' · ' + u.full_name : ''}`} onClose={onClose}
-    onSubmit={async d => { await api.put(`/api/users/${u.id}`, d); toast('Cuenta actualizada'); onSaved(); }}>
-    {u && <div className="form-grid"><UserFields u={u} /></div>}
+// Edición unificada: datos de la cuenta + su único rol (un solo PUT /api/users/:id)
+function EditUser({ id, onClose, onSaved }) {
+  const q = useApi(id ? `/api/users/${id}` : null, [id]);
+  const u = q.data && String(q.data.id) === String(id) ? q.data : null;
+  return <Modal open={!!id} wide title={`Editar cuenta${u ? ' · ' + u.full_name : ''}`} submitLabel="Guardar cambios" onClose={onClose}
+    onSubmit={async d => {
+      const body = { full_name: d.full_name, email: d.email, doc_number: d.doc_number, phone: d.phone };
+      if (d.role_id) body.role = { role_id: Number(d.role_id), phi_level: Number(d.phi_level), valid_from: d.valid_from, valid_to: d.valid_to };
+      await api.put(`/api/users/${id}`, body);
+      toast('Cuenta actualizada'); onSaved();
+    }}>
+    {q.error ? <Alert tone="danger">{q.error.message}</Alert> : u ? <EditUserForm key={u.id} u={u} /> : <Loading />}
   </Modal>;
+}
+
+function EditUserForm({ u }) {
+  const { can } = useAuth();
+  const canAssign = can('roles.assign');
+  const cur = u.role;
+  const roles = useApi(canAssign ? '/api/roles/assignable' : null);
+  const [roleId, setRoleId] = useState(cur ? String(cur.role_id) : '');
+  const options = roles.data ? (cur && !roles.data.some(r => r.id === cur.role_id) ? [{ id: cur.role_id, name: cur.name }, ...roles.data] : roles.data) : [];
+  const changed = !!roleId && roleId !== String(cur?.role_id ?? '');
+  const fromEditable = changed || !cur || cur.status === 'programado';
+  const next = options.find(r => String(r.id) === roleId);
+  return <>
+    <fieldset><legend>Datos de la cuenta</legend>
+      <div className="form-grid"><UserFields u={u} /></div>
+    </fieldset>
+    <fieldset style={{ marginTop: 16 }}><legend>Rol</legend>
+      <div className="stack">
+        <div><span className="muted small">Rol actual</span><div><RoleSummary a={cur} /></div></div>
+        {!canAssign ? <p className="muted small" style={{ margin: 0 }}>No tienes permiso para cambiar roles: solo se guardan los datos de la cuenta.</p>
+          : !roles.data ? <span className="muted">Cargando roles…</span> : <>
+          <div className="form-grid">
+            <Field label="Rol"><Select name="role_id" value={roleId} onChange={e => setRoleId(e.target.value)} placeholder={cur ? undefined : 'Seleccione…'} options={options} /></Field>
+            <Field label="Información protegida"><Select name="phi_level" defaultValue={cur?.phi_level ?? 1} options={PHI} /></Field>
+            <Field key={changed ? 'nuevo' : 'actual'} label="Vigente desde" type="date" name="valid_from" required={fromEditable && !!roleId}
+              defaultValue={changed || !cur ? todayISO() : cur.valid_from} disabled={!fromEditable}
+              hint={fromEditable ? undefined : 'Ya empezó: solo cambia si eliges otro rol'} />
+            <Field label="Vigente hasta" type="date" name="valid_to" defaultValue={changed ? '' : cur?.valid_to || ''} min={todayISO()} hint="Vacío = indefinido" />
+          </div>
+          {changed && cur && <Alert tone="warn">Cambiará el rol de {u.full_name}: «{cur.name}» se revocará y quedará en el historial; desde la fecha «Vigente desde» solo tendrá «{next?.name}».</Alert>}
+        </>}
+      </div>
+    </fieldset>
+  </>;
 }
 
 function NewUser({ open, onClose, onCreated }) {
@@ -68,7 +119,7 @@ function NewUser({ open, onClose, onCreated }) {
     <div className="form-grid">
       <UserFields />
     </div>
-    <fieldset style={{ marginTop: 16 }}><legend>Rol inicial</legend>
+    <fieldset style={{ marginTop: 16 }}><legend>Rol</legend>
       <div className="form-grid">{roles.data ? <RoleFields roles={roles.data} /> : <span className="muted">Cargando roles…</span>}</div>
     </fieldset>
     <p className="muted small" style={{ marginTop: 12 }}>Se generará una contraseña temporal que deberá cambiarse en el primer ingreso.</p>
@@ -99,12 +150,12 @@ function UsersList() {
       { label: 'Nombre', key: 'full_name', render: r => <b>{r.full_name}</b> },
       { label: 'Correo', key: 'email' },
       ...(me.global ? [{ label: 'Organización', key: 'org_name' }] : []),
-      { label: 'Roles vigentes', render: r => r.roles || <span className="muted">Sin roles</span> },
+      { label: 'Rol', render: r => r.roles || <span className="muted">Sin rol</span> },
       { label: 'Estado', render: r => <AccountStatus u={r} /> },
       ...(can('users.manage') ? [{ label: '', className: 'actions', render: r => r.manageable &&
-        <Button size="sm" variant="ghost" icon="edit" aria-label={`Editar ${r.full_name}`} onClick={e => { e.stopPropagation(); setEditing(r); }} /> }] : []),
+        <Button size="sm" variant="ghost" icon="edit" aria-label={`Editar ${r.full_name}`} onClick={e => { e.stopPropagation(); setEditing(r.id); }} /> }] : []),
     ]} />}</Async>
-    <EditUser u={editing} onClose={() => setEditing(null)} onSaved={q.reload} />
+    <EditUser id={editing} onClose={() => setEditing(null)} onSaved={q.reload} />
     <NewUser open={creating} onClose={() => setCreating(false)} onCreated={(r, d) => { setPw({ pw: r.temp_password, name: d.full_name, id: r.id }); q.reload(); }} />
     <TempPassword data={pw} onClose={() => { const id = pw?.id; setPw(null); if (id) navigate(`/users/${id}`); }} />
   </>;
@@ -122,43 +173,19 @@ function VerifyModal({ action, user, onClose, onDone }) {
   </Modal>;
 }
 
-function UserRoles({ u, reload }) {
+// Historial de asignaciones (solo lectura); el rol se cambia desde «Editar»
+function RoleHistory({ u }) {
   const { can } = useAuth();
-  const confirm = useConfirm();
-  const [assigning, setAssigning] = useState(false);
-  const [editA, setEditA] = useState(null);
-  const roles = useApi(assigning ? '/api/roles/assignable' : null);
-  const canAssign = can('roles.assign') && u.manageable;
-  const revoke = async a => {
-    if (!await confirm({ title: 'Revocar rol', message: `¿Revocar el rol "${a.name}" de ${u.full_name}? Perderá sus permisos de inmediato.`, danger: true, submitLabel: 'Revocar' })) return;
-    if (await attempt(api.post(`/api/users/${u.id}/roles/${a.id}/revoke`), 'Rol revocado')) reload();
-  };
-  return <Card title="Roles asignados" icon="shield" actions={canAssign && <Button variant="primary" size="sm" icon="plus" onClick={() => setAssigning(true)}>Asignar rol</Button>}>
-    {!u.manageable && can('roles.assign') && <div style={{ marginBottom: 12 }}><Alert tone="info">{u.self ? 'No puedes gestionar tus propios roles.' : 'Esta persona tiene un rol que tus roles no gestionan: no puedes cambiar sus roles.'}</Alert></div>}
+  return <Card title="Historial de roles" icon="shield">
+    <p className="muted small" style={{ marginTop: 0 }}>Cada persona tiene un único rol. Para cambiarlo usa <b>Editar</b>; el rol anterior queda registrado aquí.</p>
+    {!u.manageable && can('roles.assign') && <div style={{ marginBottom: 12 }}><Alert tone="info">{u.self ? 'No puedes cambiar tu propio rol.' : 'Esta persona tiene un rol que tus roles no gestionan: no puedes cambiar su rol.'}</Alert></div>}
     <Table rows={u.roles} empty="Sin roles asignados" cols={[
       { label: 'Rol', render: a => <Link to={`/roles/${a.role_id}`}>{a.name}</Link> },
-      { label: 'Estado', render: a => <><Badge tone={STATUS_TONE[a.status]}>{STATUS_LABEL[a.status]}</Badge>{a.revoked_at && <div className="muted small">Revocado {fmt.date(a.revoked_at)}</div>}</> },
-      { label: 'Vigencia', render: a => `${fmt.date(a.valid_from)} → ${a.valid_to ? fmt.date(a.valid_to) : 'indefinido'}` },
+      { label: 'Estado', render: a => <><Badge tone={STATUS_TONE[a.status]}>{STATUS_LABEL[a.status]}</Badge>{a.revoked_at && <div className="muted small">Revocado {fmt.date(a.revoked_at)}{a.revoked_by_name ? ` por ${a.revoked_by_name}` : ''}</div>}</> },
+      { label: 'Vigencia', render: vigencia },
       { label: 'Info. protegida', render: a => PHI[a.phi_level]?.[1] },
       { label: 'Asignado por', render: a => a.assigned_by_name || 'Sistema' },
-      { label: '', className: 'actions', render: a => canAssign && !a.revoked_at && a.status !== 'vencido' && <div className="row" style={{ justifyContent: 'flex-end' }}>
-        <Button size="sm" icon="edit" onClick={() => setEditA(a)}>Editar</Button>
-        <Button size="sm" variant="danger" onClick={() => revoke(a)}>Revocar</Button></div> },
     ]} />
-    <Modal open={assigning} title={`Asignar rol a ${u.full_name}`} submitLabel="Asignar" onClose={() => setAssigning(false)}
-      onSubmit={async d => { await api.post(`/api/users/${u.id}/roles`, roleBody(d)); toast('Rol asignado'); reload(); }}>
-      <p className="muted small">Solo aparecen los roles que tus roles pueden asignar. Se valida la incompatibilidad con los roles vigentes o programados.</p>
-      <div className="form-grid">{roles.data ? <RoleFields roles={roles.data} /> : <span className="muted">Cargando…</span>}</div>
-    </Modal>
-    <Modal open={!!editA} title={`Editar rol "${editA?.name}" de ${u.full_name}`} onClose={() => setEditA(null)}
-      onSubmit={async d => { await api.put(`/api/users/${u.id}/roles/${editA.id}`, { phi_level: Number(d.phi_level), valid_from: d.valid_from, valid_to: d.valid_to }); toast('Asignación actualizada'); reload(); }}>
-      {editA && <div className="form-grid">
-        <Field label="Información protegida"><Select name="phi_level" defaultValue={editA.phi_level} options={PHI} /></Field>
-        <Field label="Vigente desde" type="date" name="valid_from" defaultValue={editA.valid_from} disabled={editA.status !== 'programado'}
-          hint={editA.status !== 'programado' ? 'Ya empezó: no se puede cambiar' : undefined} />
-        <Field label="Vigente hasta" type="date" name="valid_to" defaultValue={editA.valid_to || ''} min={todayISO()} hint="Vacío = indefinido" />
-      </div>}
-    </Modal>
   </Card>;
 }
 
@@ -189,7 +216,7 @@ function UserDetail() {
         </>}
       </PageHeader>
       {!u.manageable && can('users.manage') && <div style={{ marginBottom: 16 }}><Alert tone="info">
-        {u.self ? 'Esta es tu cuenta: la gestionan otras personas. Para tu nombre y teléfono usa Mi cuenta.' : 'Esta persona tiene un rol que tus roles no gestionan (segregación de funciones): solo puedes consultarla.'}</Alert></div>}
+        {u.self ? 'Esta es tu cuenta: la gestionan otras personas. Para tu nombre y teléfono usa Mi cuenta.' : 'Esta persona tiene un rol que tu rol no gestiona (segregación de funciones): solo puedes consultarla.'}</Alert></div>}
       <Tabs tabs={[
         { id: 'data', label: 'Datos', content: <Card title="Datos de la cuenta" icon="user"><dl className="kv">
           <dt>Código de usuario</dt><dd><code>{u.code}</code></dd>
@@ -198,14 +225,15 @@ function UserDetail() {
           <dt>Documento</dt><dd>{u.doc_number || '—'}</dd>
           <dt>Teléfono</dt><dd>{u.phone || '—'}</dd>
           <dt>Organización</dt><dd>{u.org_name}</dd>
+          <dt>Rol</dt><dd><RoleSummary a={u.role} /></dd>
           <dt>Estado</dt><dd><AccountStatus u={u} /></dd>
           <dt>Intentos fallidos</dt><dd>{u.failed_attempts} de 3</dd>
           <dt>Último cambio de contraseña</dt><dd>{fmt.dt(u.password_changed_at)}</dd>
           <dt>Alta</dt><dd>{fmt.dt(u.created_at)}</dd>
         </dl></Card> },
-        { id: 'roles', label: `Roles (${u.roles.filter(r => r.status !== 'vencido').length})`, content: <UserRoles u={u} reload={q.reload} /> },
+        { id: 'roles', label: `Historial de roles (${u.roles.length})`, content: <RoleHistory u={u} /> },
       ]} />
-      <EditUser u={edit ? u : null} onClose={() => setEdit(false)} onSaved={q.reload} />
+      <EditUser id={edit ? u.id : null} onClose={() => setEdit(false)} onSaved={q.reload} />
       <VerifyModal action={verify} user={u} onClose={() => setVerify(null)} onDone={r => {
         if (r.temp_password) setPw({ pw: r.temp_password, name: u.full_name }); else toast('Cuenta desbloqueada');
         q.reload();

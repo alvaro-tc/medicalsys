@@ -145,8 +145,6 @@ model roles {
   permissions role_permissions[]
   assigns     role_assignable[]  @relation("assignable_by")
   assigned_by role_assignable[]  @relation("assignable_role")
-  conflicts_a role_conflicts[]   @relation("conflict_a")
-  conflicts_b role_conflicts[]   @relation("conflict_b")
   users       user_roles[]
 }
 
@@ -173,15 +171,6 @@ model role_assignable { // qué roles puede asignar cada rol (RF-19)
   assignable         roles @relation("assignable_role", fields: [assignable_role_id], references: [id], onDelete: Cascade)
 
   @@id([role_id, assignable_role_id])
-}
-
-model role_conflicts { // roles incompatibles (RF-19), role_a < role_b
-  role_a Int
-  role_b Int
-  a      roles @relation("conflict_a", fields: [role_a], references: [id], onDelete: Cascade)
-  b      roles @relation("conflict_b", fields: [role_b], references: [id], onDelete: Cascade)
-
-  @@id([role_a, role_b])
 }
 
 model user_roles { // asignaciones con vigencia (RF-16)

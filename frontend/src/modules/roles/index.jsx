@@ -4,7 +4,7 @@ import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react
 import { useAuth } from '../../lib/auth.jsx';
 import { api, download } from '../../lib/api.js';
 import { fmt, formData } from '../../lib/format.js';
-import { useApi, Async, Table, useConfirm, Field, Check, Select, Badge, Alert, Button, Card, PageHeader, attempt, toast } from '../../components/ui.jsx';
+import { useApi, Async, Table, useConfirm, Field, Check, Select, Badge, Alert, Button, Card, PageHeader, attempt } from '../../components/ui.jsx';
 
 const STATUS_TONE = { vigente: 'ok', programado: 'warn', vencido: 'muted' };
 const STATUS_LABEL = { vigente: 'Vigente', programado: 'Programado', vencido: 'Vencido' };
@@ -22,10 +22,9 @@ function SecNav() {
 function RolesList() {
   const q = useApi('/api/roles');
   return <>
-    <PageHeader title="Roles" subtitle="Permisos, alcance y asignaciones vigentes"><SecNav /></PageHeader>
+    <PageHeader title="Roles" subtitle="Permisos y asignaciones vigentes"><SecNav /></PageHeader>
     <Async q={q}>{rows => <Table rows={rows} onRow={r => `/roles/${r.id}`} cols={[
       { label: 'Rol', render: r => <><b>{r.name}</b><div className="muted small">{r.code}</div></> },
-      { label: 'Alcance', render: r => r.global ? <Badge tone="warn">Global</Badge> : <Badge>Organización</Badge> },
       { label: 'Permisos', key: 'perms', className: 'mono' },
       { label: 'Personas vigentes', key: 'users', className: 'mono' },
       { label: 'Tipo', render: r => r.system ? <Badge>Sistema</Badge> : <Badge tone="ok">Personalizado</Badge> },
@@ -34,7 +33,7 @@ function RolesList() {
   </>;
 }
 
-// Lista de casillas de roles (asignables / incompatibles)
+// Lista de casillas de roles asignables
 function RolePicker({ name, roles, selected, disabledFn, disabled }) {
   return <div className="grid grid-3" style={{ gap: 6 }}>
     {roles.map(r => <Check key={r.id} name={`${name}[]`} value={r.id} label={r.name}
@@ -54,7 +53,7 @@ function RoleDetail() {
   const [busy, setBusy] = useState(false);
   if (!isNew && (role.error || !role.data)) return <Async q={role}>{() => null}</Async>;
   if (!all.data || !perms.data) return <Async q={all.data ? perms : all}>{() => null}</Async>;
-  const r = isNew ? { code: '', name: '', description: '', global: 0, system: 0, editable: true, permissions: [], assignable: [], conflicts: [], users: [], uses: 0 } : role.data;
+  const r = isNew ? { code: '', name: '', description: '', global: 0, system: 0, editable: true, permissions: [], assignable: [], users: [], uses: 0 } : role.data;
   const editable = can('roles.manage') && r.editable;
   const others = all.data.filter(x => x.id !== r.id);
 
@@ -64,7 +63,7 @@ function RoleDetail() {
     if (!form.checkValidity()) return form.reportValidity();
     const d = formData(form);
     const body = { code: d.code ?? r.code, name: d.name, description: d.description, global: d.global ?? !!r.global,
-      assignable: (d.assignable || []).map(Number), conflicts: (d.conflicts || []).map(Number), permissions: d.permissions || [] };
+      assignable: (d.assignable || []).map(Number), permissions: d.permissions || [] };
     setBusy(true);
     const res = await attempt(isNew ? api.post('/api/roles', body) : api.put(`/api/roles/${r.id}`, body), isNew ? 'Rol creado' : 'Rol actualizado');
     setBusy(false);
@@ -106,10 +105,6 @@ function RoleDetail() {
       <Card title="Roles que puede asignar" icon="users">
         <p className="muted small">Quien tenga este rol podrá asignar y gestionar los roles marcados. Solo puedes delegar roles que tú gestionas.</p>
         <RolePicker name="assignable" roles={others} selected={r.assignable} disabled={!editable} disabledFn={x => !x.editable} />
-      </Card>
-      <Card title="Roles incompatibles" icon="ban">
-        <p className="muted small">Una persona no podrá tener este rol junto con los marcados (segregación de funciones).</p>
-        <RolePicker name="conflicts" roles={others} selected={r.conflicts} disabled={!editable} />
       </Card>
       {editable && <div className="form-actions" style={{ marginTop: 0 }}>
         <Link className="btn" to="/roles">Cancelar</Link>
@@ -213,7 +208,6 @@ function MatrixTable({ data, grants, changed, manage, toggle }) {
       <th scope="row" style={{ ...STICK, top: 'auto', textTransform: 'none', letterSpacing: 0, fontSize: '.9rem', background: 'var(--card)' }}>
         <Link to={`/roles/${r.id}`}>{r.name}</Link>
         <div className="row" style={{ gap: 4, marginTop: 2 }}>
-          {r.global ? <Badge tone="warn">Global</Badge> : null}
           {changed.includes(r.id) && <Badge tone="warn">editado</Badge>}
         </div>
       </th>
