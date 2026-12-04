@@ -1,0 +1,227 @@
+<!doctype html>
+<!--
+  Plantilla del sistema ANTES de la reingeniería (solo para las capturas del informe).
+  Usa el CSS real del frontend. Abrir a 1440x900 y elegir la pantalla con el hash:
+    antes.html#roles · #segregacion · #delegacion · #vigencia · #codigo · #clave · #bloqueo · #auditoria
+  Cada captura se guarda como docs/img/antes-<hash>.png
+-->
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>MedicalSys</title>
+<link rel="stylesheet" href="../../frontend/src/index.css">
+<style>
+  @font-face { font-family: 'Inter'; font-weight: 100 900; src: url(../../frontend/public/fonts/252ba3bfbe.woff2) format('woff2'); }
+  @font-face { font-family: 'Plus Jakarta Sans'; font-weight: 200 800; src: url(../../frontend/public/fonts/fdb05bf0ea.woff2) format('woff2'); }
+  *, *::before, *::after { animation: none !important; }
+  .screen { display: none; } .screen.on { display: block; }
+  #indice { padding: 40px; } #indice a { display: block; margin: 6px 0; }
+</style>
+</head>
+<body>
+
+<nav id="indice" class="screen">
+  <h1>Capturas del sistema anterior</h1>
+  <a href="#roles">1. Roles fijos</a><a href="#segregacion">2. Segregación</a><a href="#delegacion">3. Delegación</a>
+  <a href="#vigencia">4. Asignación sin vigencia</a><a href="#codigo">5. Código de usuario</a><a href="#clave">6. Contraseñas</a>
+  <a href="#bloqueo">7. Bloqueo de cuenta</a><a href="#auditoria">9. Auditoría</a>
+</nav>
+
+<!-- Menú lateral y barra superior comunes: envuelven cada pantalla con data-shell -->
+<template id="shell">
+  <div class="shell">
+    <nav class="sidebar">
+      <div class="brand"><span class="brand-mark"><i data-i="plus"></i></span>MedicalSys</div>
+      <div class="org-chip"><i data-i="building"></i><span>Clínica San Gabriel</span></div>
+      <a class="nav-link" data-nav="inicio"><i data-i="home"></i><span>Inicio</span></a>
+      <a class="nav-link"><i data-i="calendar"></i><span>Agenda</span></a>
+      <a class="nav-link"><i data-i="heart"></i><span>Pacientes</span></a>
+      <a class="nav-link"><i data-i="stethoscope"></i><span>Historia clínica</span></a>
+      <div class="nav-group">Administración</div>
+      <a class="nav-link" data-nav="usuarios"><i data-i="users"></i><span>Usuarios</span></a>
+      <a class="nav-link" data-nav="roles"><i data-i="shield"></i><span>Roles</span></a>
+      <a class="nav-link"><i data-i="building"></i><span>Organización</span></a>
+    </nav>
+    <div class="main">
+      <header class="topbar">
+        <button class="btn btn-ghost btn-icon"><i data-i="menu"></i></button>
+        <button class="search-trigger"><i data-i="search"></i><span>Buscar pacientes, prestaciones…</span><kbd>Ctrl K</kbd></button>
+        <span class="spacer"></span>
+        <button class="btn btn-ghost btn-icon"><i data-i="moon"></i></button>
+        <span class="btn btn-ghost"><span class="avatar">LG</span><span class="small">Laura Gutiérrez</span></span>
+        <button class="btn btn-ghost btn-icon"><i data-i="logout"></i></button>
+      </header>
+      <main class="content"><div class="page" data-slot></div></main>
+    </div>
+  </div>
+</template>
+
+<!-- 1. Roles: lista fija, sin crear ni editar -->
+<section class="screen" id="roles" data-shell="roles">
+  <div class="page-head"><div><h1>Roles</h1><p class="muted small" style="margin:0">Roles del sistema</p></div><span class="spacer"></span></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Rol</th><th>Descripción</th><th>Personas</th></tr></thead>
+    <tbody>
+      <tr><td><b>Administrador</b></td><td>Acceso total al sistema</td><td>3</td></tr>
+      <tr><td><b>Médico</b></td><td>Atención de pacientes</td><td>2</td></tr>
+      <tr><td><b>Recepción</b></td><td>Agenda y registro de pacientes</td><td>2</td></tr>
+    </tbody>
+  </table></div>
+  <div style="margin-top:16px"><div class="alert alert-info"><i data-i="alert"></i><div>Los roles y sus permisos están definidos en el sistema y no se pueden modificar.</div></div></div>
+</section>
+
+<!-- 2. Segregación: quien administra accesos recibe también el rol de auditoría -->
+<section class="screen" id="segregacion" data-shell="usuarios">
+  <div class="page-head"><div><h1>Laura Gutiérrez</h1><p class="muted small" style="margin:0"><a>Usuarios</a> · admin</p></div><span class="spacer"></span></div>
+  <section class="card"><div class="card-title"><i data-i="shield"></i><h2 style="flex:1">Roles asignados</h2><button class="btn btn-primary btn-sm"><i data-i="plus"></i>Asignar rol</button></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Rol</th><th>Asignado por</th><th></th></tr></thead>
+      <tbody>
+        <tr><td><a>Administrador</a></td><td>Sistema</td><td class="actions"><button class="btn btn-danger btn-sm">Quitar</button></td></tr>
+        <tr><td><a>Auditor</a></td><td>Laura Gutiérrez</td><td class="actions"><button class="btn btn-danger btn-sm">Quitar</button></td></tr>
+        <tr><td><a>Médico</a></td><td>Laura Gutiérrez</td><td class="actions"><button class="btn btn-danger btn-sm">Quitar</button></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+  <div id="toasts"><div class="toast">Rol "Auditor" asignado</div></div>
+</section>
+
+<!-- 3. Delegación: el administrador se asigna un rol a sí mismo -->
+<section class="screen" id="delegacion" data-shell="usuarios">
+  <div class="page-head"><div><h1>Laura Gutiérrez</h1><p class="muted small" style="margin:0"><a>Usuarios</a> · admin · tu cuenta</p></div><span class="spacer"></span></div>
+  <section class="card"><div class="card-title"><i data-i="shield"></i><h2 style="flex:1">Roles asignados</h2><button class="btn btn-primary btn-sm"><i data-i="plus"></i>Asignar rol</button></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Rol</th><th>Asignado por</th></tr></thead>
+      <tbody><tr><td><a>Administrador</a></td><td>Sistema</td></tr></tbody>
+    </table></div>
+  </section>
+  <dialog>
+    <form method="dialog">
+      <div class="dlg-head"><h2>Asignar rol a Laura Gutiérrez</h2><button class="btn btn-ghost btn-icon"><i data-i="x"></i></button></div>
+      <div class="dlg-body stack">
+        <label>Rol<select><option>Administrador</option><option selected>Médico</option><option>Recepción</option></select></label>
+        <p class="muted small" style="margin:0">Se listan todos los roles del sistema.</p>
+      </div>
+      <div class="dlg-foot"><button class="btn">Cancelar</button><button class="btn btn-primary">Asignar</button></div>
+    </form>
+  </dialog>
+</section>
+
+<!-- 4. Vigencia: la asignación no tiene fechas ni nivel de información -->
+<section class="screen" id="vigencia" data-shell="usuarios">
+  <div class="page-head"><div><h1>Diego Pasante</h1><p class="muted small" style="margin:0"><a>Usuarios</a> · diego</p></div><span class="spacer"></span></div>
+  <section class="card"><div class="card-title"><i data-i="shield"></i><h2 style="flex:1">Roles asignados</h2></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Rol</th><th>Asignado</th><th>Estado</th></tr></thead>
+      <tbody><tr><td><a>Médico</a></td><td>14/03/2023</td><td><span class="badge badge-ok">Activo</span></td></tr></tbody>
+    </table></div>
+  </section>
+  <dialog>
+    <form method="dialog">
+      <div class="dlg-head"><h2>Asignar rol a Diego Pasante</h2><button class="btn btn-ghost btn-icon"><i data-i="x"></i></button></div>
+      <div class="dlg-body stack">
+        <label>Rol<select><option>Médico</option></select></label>
+      </div>
+      <div class="dlg-foot"><button class="btn">Cancelar</button><button class="btn btn-primary">Asignar</button></div>
+    </form>
+  </dialog>
+</section>
+
+<!-- 5. Código de usuario: identificadores libres -->
+<section class="screen" id="codigo" data-shell="usuarios">
+  <div class="page-head"><div><h1>Usuarios</h1><p class="muted small" style="margin:0">Cuentas del personal</p></div><span class="spacer"></span>
+    <button class="btn btn-primary"><i data-i="plus"></i>Nuevo usuario</button></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Estado</th></tr></thead>
+    <tbody>
+      <tr><td>admin</td><td><b>Laura Gutiérrez</b></td><td>Administrador</td><td><span class="badge badge-ok">Activa</span></td></tr>
+      <tr><td>dr.paredes</td><td><b>Dr. Andrés Paredes</b></td><td>Médico</td><td><span class="badge badge-ok">Activa</span></td></tr>
+      <tr><td>SRAMOS</td><td><b>Dra. Silvia Ramos</b></td><td>Médico</td><td><span class="badge badge-ok">Activa</span></td></tr>
+      <tr><td>recepcion1</td><td><b>Sofía Recepción</b></td><td>Recepción</td><td><span class="badge badge-ok">Activa</span></td></tr>
+      <tr><td>carmen.f</td><td><b>Carmen Flores</b></td><td>Recepción</td><td><span class="badge badge-ok">Activa</span></td></tr>
+      <tr><td>hugo_lab2</td><td><b>Hugo Laboratorio</b></td><td>Administrador</td><td><span class="badge badge-ok">Activa</span></td></tr>
+      <tr><td>diego</td><td><b>Diego Pasante</b></td><td>Médico</td><td><span class="badge badge-ok">Activa</span></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 6. Contraseñas: se acepta "1234" -->
+<section class="screen" id="clave">
+  <div class="auth-wrap">
+    <form class="card auth-card stack">
+      <h1>Cambiar contraseña</h1>
+      <label>Contraseña actual<input type="password" value="12345"></label>
+      <label>Nueva contraseña<input type="text" value="1234"></label>
+      <label>Repetir nueva contraseña<input type="text" value="1234"></label>
+      <button class="btn btn-primary">Guardar contraseña</button>
+      <div class="alert alert-info"><i data-i="check"></i><div>Contraseña actualizada</div></div>
+    </form>
+  </div>
+</section>
+
+<!-- 7. Bloqueo: intentos ilimitados -->
+<section class="screen" id="bloqueo">
+  <div class="auth-wrap">
+    <form class="card auth-card stack">
+      <div class="brand"><span class="brand-mark"><i data-i="plus"></i></span>MedicalSys</div>
+      <h1>Iniciar sesión</h1>
+      <div class="alert alert-danger"><i data-i="alert"></i><div>Usuario o contraseña incorrectos (intento 27)</div></div>
+      <label>Usuario<input value="admin"></label>
+      <label>Contraseña<input type="password" value="admin2027"></label>
+      <button class="btn btn-primary">Ingresar</button>
+    </form>
+  </div>
+</section>
+
+<!-- 9. Auditoría: el módulo no existe -->
+<section class="screen" id="auditoria" data-shell="">
+  <div class="card" style="max-width:560px;margin:40px auto;text-align:center">
+    <div style="color:var(--text-2);margin-bottom:8px"><i data-i="search" data-size="48"></i></div>
+    <h1>Página no encontrada</h1>
+    <p class="muted">La dirección <code>/auditoria</code> no existe. No hay registro de quién consultó o modificó los datos.</p>
+    <a class="btn btn-primary">Volver al inicio</a>
+  </div>
+</section>
+
+<script>
+// Trazos Lucide, iguales a frontend/src/components/Icon.jsx
+const ICONS = {
+  home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  stethoscope: '<path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6 6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3"/><path d="M8 15v1a6 6 0 0 0 6 6 6 6 0 0 0 6-6v-4"/><circle cx="20" cy="10" r="2"/>',
+  building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>',
+  alert: '<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3z"/><path d="M12 9v4M12 17h.01"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  heart: '<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z"/>',
+};
+
+for (const s of document.querySelectorAll('[data-shell]')) {
+  const shell = document.getElementById('shell').content.cloneNode(true);
+  shell.querySelector('[data-slot]').append(...s.childNodes);
+  shell.querySelector(`[data-nav="${s.dataset.shell}"]`)?.classList.add('active');
+  s.append(shell);
+}
+for (const i of document.querySelectorAll('i[data-i]')) {
+  const n = i.dataset.size;
+  i.outerHTML = `<svg class="svg-i" viewBox="0 0 24 24"${n ? ` style="width:${n}px;height:${n}px"` : ''}>${ICONS[i.dataset.i]}</svg>`;
+}
+
+function show() {
+  document.querySelectorAll('dialog[open]').forEach(d => d.close());
+  const id = location.hash.slice(1) || 'indice';
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id));
+  document.querySelector(`#${id} dialog`)?.showModal();
+}
+addEventListener('hashchange', show);
+show();
+</script>
+</body>
+</html>
