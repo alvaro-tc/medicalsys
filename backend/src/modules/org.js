@@ -196,6 +196,10 @@ export default async function (app) {
     return { ok: true };
   });
 
+  // Nombres de organizaciones: el personal sin organización (OSI) elige a cuál pertenece cada cuenta nueva
+  app.get('/api/orgs', { preHandler: guard('users.manage') }, async req =>
+    db().organizations.findMany({ where: req.user.global ? {} : { id: req.user.org_id }, select: { id: true, trade_name: true }, orderBy: { trade_name: 'asc' } }));
+
   app.get('/api/platform/orgs', { preHandler: guard('platform.orgs') }, async () => {
     const out = [];
     for (const o of await db().organizations.findMany({ select: { id: true }, orderBy: { trade_name: 'asc' } })) out.push(await usage(o.id));

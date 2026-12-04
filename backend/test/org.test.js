@@ -76,6 +76,15 @@ test('consumo del plan y plataforma', async () => {
   assert.equal((await p('GET', '/api/plan?org_id=2')).statusCode, 200);
   const osi = await login('camila.rodas');
   assert.equal((await osi('GET', '/api/users?q=alvaro.torrez')).json()[0]?.org_name, 'Plataforma');
+  // el OSI tampoco pertenece a ningún centro: elige la organización de cada cuenta nueva y la bitácora queda en esa organización
+  assert.equal((await osi('GET', '/api/me')).json().org_id, null);
+  assert.equal((await osi('GET', '/api/orgs')).json().length, (await get('SELECT COUNT(*) n FROM organizations')).n);
+  const role = (await get("SELECT id FROM roles WHERE code='nurse'")).id;
+  assert.equal((await osi('POST', '/api/users', { full_name: 'Sin Org', email: 'sinorg@x.bo', role: { role_id: role } })).statusCode, 400);
+  const nu = await osi('POST', '/api/users', { org_id: 1, full_name: 'Enfermera Norte', email: 'enf.norte@x.bo', role: { role_id: role } });
+  assert.equal(nu.statusCode, 200, nu.body);
+  assert.equal((await get('SELECT org_id FROM users WHERE id=?', nu.json().id)).org_id, 1);
+  assert.equal((await get("SELECT org_id FROM audit_log WHERE action='alta_usuario' ORDER BY id DESC LIMIT 1")).org_id, 1);
 
   // Planes de suscripción
   const np = await p('POST', '/api/platform/plans', { name: 'Empresarial', max_users: 200, max_branches: 30, max_storage_mb: 51200 });

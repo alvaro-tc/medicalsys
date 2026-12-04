@@ -18,11 +18,13 @@ export function useApi(url, deps = []) {
     setState(s => ({ ...s, loading: true, error: null }));
     try {
       const data = await api.get(url);
-      if (n === seq.current) setState({ data, loading: false, error: null });
-    } catch (error) { if (n === seq.current) setState({ data: null, loading: false, error }); }
+      if (n === seq.current) setState({ data, loading: false, error: null, url });
+    } catch (error) { if (n === seq.current) setState({ data: null, loading: false, error, url }); }
   }, [url]); // eslint-disable-line
   useEffect(() => { load(); }, [load, ...deps]); // eslint-disable-line
-  return { ...state, reload: load, setData: data => setState(s => ({ ...s, data: typeof data === 'function' ? data(s.data) : data })) };
+  // Si la URL cambió (p. ej. de null a una organización elegida), está cargando aunque el efecto aún no haya corrido:
+  // evita entregar data = null a <Async> como si fuera la respuesta.
+  return { ...state, loading: state.loading || (!!url && state.url !== url), reload: load, setData: data => setState(s => ({ ...s, data: typeof data === 'function' ? data(s.data) : data })) };
 }
 
 // Renderiza estados de carga/error de useApi: <Async q={q}>{data => ...}</Async>

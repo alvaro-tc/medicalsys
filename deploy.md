@@ -54,7 +54,7 @@ Permisos `root:medicalsys 640`. Claves: `NODE_ENV`, `PORT` (3000), `DATABASE_URL
 ### Base de datos
 - PostgreSQL 18 (paquete de Ubuntu, servicio `postgresql@18-main`), escucha solo en localhost.
 - BD `medicalsys`, rol `medicalsys`.
-- Migraciones aplicadas: `0001_init`, `0002_un_rol_por_persona`, `0003_roles_y_cuenta_osi`, `0004_sin_recepcionista`, `0005_plataforma_sin_organizacion`, `0006_mfa_suscripcion_cuentas`.
+- Migraciones aplicadas: `0001_init`, `0002_un_rol_por_persona`, `0003_roles_y_cuenta_osi`, `0004_sin_recepcionista`, `0005_plataforma_sin_organizacion`, `0006_mfa_suscripcion_cuentas`, `0007_osi_sin_organizacion`.
 
 ### Proxy / TLS: `/etc/caddy/Caddyfile`
 ```

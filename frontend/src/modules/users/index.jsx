@@ -111,12 +111,15 @@ function EditUserForm({ u }) {
 }
 
 function NewUser({ open, onClose, onCreated }) {
+  const { me } = useAuth();
   const roles = useApi(open ? '/api/roles/assignable' : null);
+  const orgs = useApi(open && !me.org_id ? '/api/orgs' : null);   // el OSI no pertenece a ninguna organización: elige la de la cuenta
   return <Modal open={open} title="Nueva cuenta del personal" wide submitLabel="Crear cuenta" onClose={onClose} onSubmit={async d => {
-    const r = await api.post('/api/users', { full_name: d.full_name, email: d.email, doc_number: d.doc_number, phone: d.phone, role: roleBody(d) });
+    const r = await api.post('/api/users', { ...(d.org_id ? { org_id: Number(d.org_id) } : {}), full_name: d.full_name, email: d.email, doc_number: d.doc_number, phone: d.phone, role: roleBody(d) });
     onCreated(r, d);
   }}>
     <div className="form-grid">
+      {!me.org_id && <Field label="Organización"><Select name="org_id" required placeholder="Seleccione…" options={(orgs.data || []).map(o => [o.id, o.trade_name])} /></Field>}
       <UserFields />
     </div>
     <fieldset style={{ marginTop: 16 }}><legend>Rol</legend>
@@ -180,7 +183,7 @@ function RoleHistory({ u }) {
     <p className="muted small" style={{ marginTop: 0 }}>Cada persona tiene un único rol. Para cambiarlo usa <b>Editar</b>; el rol anterior queda registrado aquí.</p>
     {!u.manageable && can('roles.assign') && <div style={{ marginBottom: 12 }}><Alert tone="info">{u.self ? 'No puedes cambiar tu propio rol.' : 'Esta persona tiene un rol que tus roles no gestionan: no puedes cambiar su rol.'}</Alert></div>}
     <Table rows={u.roles} empty="Sin roles asignados" cols={[
-      { label: 'Rol', render: a => <Link to={`/roles/${a.role_id}`}>{a.name}</Link> },
+      { label: 'Rol', render: a => can('roles.manage') ? <Link to={`/roles/${a.role_id}`}>{a.name}</Link> : a.name },
       { label: 'Estado', render: a => <><Badge tone={STATUS_TONE[a.status]}>{STATUS_LABEL[a.status]}</Badge>{a.revoked_at && <div className="muted small">Revocado {fmt.date(a.revoked_at)}{a.revoked_by_name ? ` por ${a.revoked_by_name}` : ''}</div>}</> },
       { label: 'Vigencia', render: vigencia },
       { label: 'Info. protegida', render: a => PHI[a.phi_level]?.[1] },

@@ -106,7 +106,7 @@ export function PlanInactive() {
   const admin = can('org.plan');
   return (
     <div className="auth-wrap"><div className="stack" style={{ width: '100%', maxWidth: admin ? 960 : 440 }}>
-      <div className="card auth-card stack" style={{ maxWidth: 'none' }}>
+      <div className="card auth-card stack" style={{ width: '100%' }}>
         <div className="brand"><span className="brand-mark"><Icon name="plus" /></span>MedicalSys</div>
         <h1>Plan inactivo</h1>
         <Alert tone="danger" icon="shield">{admin

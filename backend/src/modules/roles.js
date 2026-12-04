@@ -32,7 +32,7 @@ export const canManageUser = async (req, userId, ids) => userId !== req.user.id 
 
 // RF-17: ¿puede el operador gestionar a este usuario? (lanza 403 y deja bitácora)
 export async function assertManageUser(req, target, action) {
-  const deny = async msg => { await audit(req, { area: AREA, action, result: 'denied', severity: 'warning', detail: { user_id: target.id, motivo: msg } }); fail(403, msg); };
+  const deny = async msg => { await audit(req, { area: AREA, org_id: target.org_id, action, result: 'denied', severity: 'warning', detail: { user_id: target.id, motivo: msg } }); fail(403, msg); };
   if (target.id === req.user.id) await deny('No puede gestionar su propia cuenta ni sus propios roles');
   const f = await foreignRoles(req, target.id);
   if (f.length) await deny(`Esta persona tiene un rol que usted no gestiona ("${f[0].name}")`);
@@ -43,7 +43,7 @@ export async function assertAssignRole(req, target, roleId, action) {
   if (!role) fail(404, 'Rol no encontrado');
   if (!(await assignableIds(req)).has(role.id)) {
     const msg = `Sus roles no le permiten asignar el rol "${role.name}"`;
-    await audit(req, { area: AREA, action, result: 'denied', severity: 'critical', detail: { user_id: target.id, role_id: roleId, motivo: msg } });
+    await audit(req, { area: AREA, org_id: target.org_id, action, result: 'denied', severity: 'critical', detail: { user_id: target.id, role_id: roleId, motivo: msg } });
     fail(403, msg);
   }
   return role;
@@ -77,7 +77,8 @@ async function applyPerms(role, perms, valid) {
   return { role: role.code, added, removed };
 }
 
-const READ = ['users.read', 'roles.assign', 'roles.manage'];
+// Ver roles y matriz = "Adm. de Usuarios: Roles y matriz" (roles.manage). Consultar usuarios o cambiar el perfil de alguien no da acceso a esta sección.
+const READ = ['roles.manage'];
 const xml = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // Orden de la "Matriz de Roles.xlsx": permisos y roles base según el catálogo de db.js; lo creado después va al final.

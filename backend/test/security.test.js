@@ -44,7 +44,8 @@ test('cada rol solo entra a los módulos de sus permisos', async () => {
     ['users.read', '/api/users'], ['patients.read', '/api/patients'], ['audit.read', '/api/audit'],
     ['clinical.read', '/api/encounters'], ['studies.read', '/api/studies'], ['platform.orgs', '/api/platform/orgs'],
     ['org.plan', '/api/plan?org_id=1'], ['portal.access', '/api/portal/access'],
-    [['users.read', 'roles.assign', 'roles.manage'], '/api/roles/matrix'],
+    ['roles.manage', '/api/roles/matrix'], ['roles.manage', '/api/roles'], ['roles.manage', '/api/permissions'], ['roles.manage', '/api/roles/1'],
+    [['org.manage', 'org.plan'], '/api/org?org_id=1'],
   ];
   const users = { 'alvaro.torrez': 'platform_admin', 'camila.rodas': 'security_officer', 'jose.yujra': 'org_admin', 'ines.salazar': 'auditor_internal',
     'pablo.aguilar': 'auditor_external', 'franco.parra': 'doctor', 'carmen.flores': 'nurse', 'hugo.rivera': 'lab', 'juan.claros': 'reception',
@@ -103,8 +104,9 @@ test('RF-17: sin autogestión; solo se gestiona lo que los propios roles pueden 
   const admin = await login('jose.yujra');
   assert.equal((await setRole(admin, 'jose.yujra', { role_id: rid('doctor') })).statusCode, 403);
   assert.equal((await admin('POST', `/api/users/${uid('jose.yujra')}/deactivate`)).statusCode, 403);
-  // el oficial de seguridad tiene un rol que el admin no gestiona
-  assert.equal((await admin('PUT', `/api/users/${uid('camila.rodas')}`, { full_name: 'X', email: 'x@x.bo' })).statusCode, 403);
+  // el auditor interno tiene un rol que el admin no gestiona; el OSI ni siquiera pertenece a su organización
+  assert.equal((await admin('PUT', `/api/users/${uid('ines.salazar')}`, { full_name: 'X', email: 'x@x.bo' })).statusCode, 403);
+  assert.equal((await admin('PUT', `/api/users/${uid('camila.rodas')}`, { full_name: 'X', email: 'x@x.bo' })).statusCode, 404);
   // roles que el admin no puede asignar
   assert.equal((await setRole(admin, 'franco.parra', { role_id: rid('org_admin') })).statusCode, 403);
   assert.equal((await setRole(admin, 'franco.parra', { role_id: rid('auditor_internal') })).statusCode, 403);
@@ -212,7 +214,8 @@ test('edición de cuenta, correo y asignación de rol', async () => {
   // la lista marca quién es gestionable
   const list = (await admin('GET', '/api/users')).json();
   assert.equal(list.find(x => x.id === id).manageable, true);
-  assert.equal(list.find(x => x.id === uid('camila.rodas')).manageable, false);
+  assert.equal(list.find(x => x.id === uid('ines.salazar')).manageable, false);
+  assert.equal(list.find(x => x.id === uid('camila.rodas')), undefined);   // el OSI no pertenece a la organización
   assert.equal(list.find(x => x.id === uid('jose.yujra')).manageable, false);
   // datos propios
   const me = await login('diego.cespedes');
@@ -246,11 +249,13 @@ test('RF-14: alta con correo y contraseña temporal, y baja', async () => {
   await login('nr@x.bo', temp_password);
   assert.equal((await admin('POST', `/api/users/${id}/deactivate`)).statusCode, 200);
   assert.equal((await get('SELECT COUNT(*) n FROM sessions WHERE user_id=?', id)).n, 0);
-  const x = await admin('GET', '/api/roles/matrix.xls');
+  assert.equal((await admin('GET', '/api/roles/matrix.xls')).statusCode, 403);   // sin "Roles y matriz"
+  const osi = await login('camila.rodas');
+  const x = await osi('GET', '/api/roles/matrix.xls');
   assert.equal(x.statusCode, 200);
   assert.match(x.body, /<Workbook/);
   assert.doesNotMatch(x.body, /nivel/i);
-  const c = (await admin('GET', `/api/roles/compare?ids=${rid('doctor')},${rid('nurse')}`)).json();
+  const c = (await osi('GET', `/api/roles/compare?ids=${rid('doctor')},${rid('nurse')}`)).json();
   assert.ok(c.permissions.some(p => p.diff));
 });
 

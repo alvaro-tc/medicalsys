@@ -165,10 +165,10 @@ async function seed() {
   // Cuentas personales con el estándar nombre.apellido@medicalsys.bo (nunca por rol: no hay cuentas genéricas)
   const users = [
     // username, nombre, org, rol, patient_id, contraseña temporal
-    ['alvaro.torrez', 'Álvaro Ariel Torrez Calle', null, 'platform_admin'],   // sin organización: gestiona todas
-    ['camila.rodas', 'Camila Nicole Rodas Miranda', 1, 'security_officer'],
-    ['valeria.rojas', 'Valeria Rojas', 1, 'security_officer'],
-    ['martin.vargas', 'Martín Vargas', 1, 'security_officer'],
+    ['alvaro.torrez', 'Álvaro Ariel Torrez Calle', null, 'platform_admin'],   // sin organización (igual que el OSI): gestiona todas
+    ['camila.rodas', 'Camila Nicole Rodas Miranda', null, 'security_officer'],
+    ['valeria.rojas', 'Valeria Rojas', null, 'security_officer'],
+    ['martin.vargas', 'Martín Vargas', null, 'security_officer'],
     ['ines.salazar', 'Inés Salazar', 1, 'auditor_internal'],
     ['pablo.aguilar', 'Pablo Aguilar', 1, 'auditor_external'],
     ['jose.yujra', 'Jose Antonio Favian Yujra Yana', 1, 'org_admin'],

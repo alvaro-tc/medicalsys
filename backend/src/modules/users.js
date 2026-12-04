@@ -27,7 +27,7 @@ async function verifyIdentity(req, u, value, action) {
   const v = String(value || '').trim().toLowerCase();
   const ok = v && [u.doc_number, u.email].some(x => x && String(x).trim().toLowerCase() === v);
   if (!ok) {
-    await audit(req, { area: AREA, action, result: 'denied', severity: 'warning', detail: { user_id: u.id, motivo: 'verificación de identidad fallida' } });
+    await audit(req, { area: AREA, org_id: u.org_id, action, result: 'denied', severity: 'warning', detail: { user_id: u.id, motivo: 'verificación de identidad fallida' } });
     fail(400, 'La verificación de identidad no coincide con el documento ni con el correo registrado');
   }
 }
@@ -83,7 +83,7 @@ export default async function (app) {
     u.role = u.roles.find(r => r.status !== 'vencido') ?? null;      // una persona, un rol a la vez
     u.self = u.id === req.user.id;
     u.manageable = await canManageUser(req, u.id);
-    await audit(req, { area: AREA, action: 'ver_usuario', detail: { user_id: u.id } });
+    await audit(req, { area: AREA, org_id: u.org_id, action: 'ver_usuario', detail: { user_id: u.id } });
     return u;
   });
 
@@ -109,7 +109,7 @@ export default async function (app) {
       await insertAssignment(req, id, d.role);
       return id;
     });
-    await audit(req, { area: AREA, action: 'alta_usuario', severity: 'critical', detail: { user_id: id, email: d.email, org_id: orgId, rol: role.code, phi_level: d.role.phi_level } });
+    await audit(req, { area: AREA, org_id: orgId, action: 'alta_usuario', severity: 'critical', detail: { user_id: id, email: d.email, org_id: orgId, rol: role.code, phi_level: d.role.phi_level } });
     return { id, temp_password: pw };
   });
 
@@ -145,8 +145,8 @@ export default async function (app) {
       await db().users.update({ where: { id: t.id }, data });
       if (change) await change.apply();
     });
-    await audit(req, { area: AREA, action: 'editar_usuario', severity: 'warning', detail: { user_id: t.id, antes: { full_name: t.full_name, email: t.email, doc_number: t.doc_number, phone: t.phone }, despues: data } });
-    if (change) await audit(req, { area: AREA, action: change.action, severity: 'critical', detail: { user_id: t.id, ...change.detail } });
+    await audit(req, { area: AREA, org_id: t.org_id, action: 'editar_usuario', severity: 'warning', detail: { user_id: t.id, antes: { full_name: t.full_name, email: t.email, doc_number: t.doc_number, phone: t.phone }, despues: data } });
+    if (change) await audit(req, { area: AREA, org_id: t.org_id, action: change.action, severity: 'critical', detail: { user_id: t.id, ...change.detail } });
     return { ok: true };
   });
 
@@ -155,7 +155,7 @@ export default async function (app) {
     await assertManageUser(req, t, 'baja_usuario');
     if (!t.active) fail(409, 'La cuenta ya está dada de baja');
     await db().users.update({ where: { id: t.id }, data: { active: 0, sessions: { deleteMany: {} } } });
-    await audit(req, { area: AREA, action: 'baja_usuario', severity: 'critical', detail: { user_id: t.id, username: t.username } });
+    await audit(req, { area: AREA, org_id: t.org_id, action: 'baja_usuario', severity: 'critical', detail: { user_id: t.id, username: t.username } });
     return { ok: true };
   });
 
@@ -165,7 +165,7 @@ export default async function (app) {
     if (t.active) fail(409, 'La cuenta ya está activa');
     if (!t.patient_id) await assertPlanLimit(t.org_id);
     await db().users.update({ where: { id: t.id }, data: { active: 1 } });
-    await audit(req, { area: AREA, action: 'reactivar_usuario', severity: 'critical', detail: { user_id: t.id, username: t.username } });
+    await audit(req, { area: AREA, org_id: t.org_id, action: 'reactivar_usuario', severity: 'critical', detail: { user_id: t.id, username: t.username } });
     return { ok: true };
   });
 
@@ -177,7 +177,7 @@ export default async function (app) {
     const { verification } = parse(Verify, req.body);
     await verifyIdentity(req, t, verification, 'desbloquear');
     await db().users.update({ where: { id: t.id }, data: { locked: 0, failed_attempts: 0 } });
-    await audit(req, { area: AREA, action: 'desbloquear', severity: 'critical', detail: { user_id: t.id, username: t.username } });
+    await audit(req, { area: AREA, org_id: t.org_id, action: 'desbloquear', severity: 'critical', detail: { user_id: t.id, username: t.username } });
     return { ok: true };
   });
 
@@ -189,7 +189,7 @@ export default async function (app) {
     const pw = tempPassword();
     await db().users.update({ where: { id: t.id }, data: { password_hash: hashPassword(pw), must_change_pw: 1, locked: 0, failed_attempts: 0,
       password_changed_at: ts(), totp_secret: null, totp_enabled: 0, sessions: { deleteMany: {} } } });   // también vuelve a enrolar el doble factor (p. ej. teléfono perdido)
-    await audit(req, { area: AREA, action: 'reiniciar_acceso', severity: 'critical', detail: { user_id: t.id, username: t.username } });
+    await audit(req, { area: AREA, org_id: t.org_id, action: 'reiniciar_acceso', severity: 'critical', detail: { user_id: t.id, username: t.username } });
     return { ok: true, temp_password: pw };
   });
 }

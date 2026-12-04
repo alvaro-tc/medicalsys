@@ -264,7 +264,8 @@ function Compare() {
   </>;
 }
 
-const READ = ['users.read', 'roles.assign', 'roles.manage'];
+// Ver roles y matriz = "Adm. de Usuarios: Roles y matriz" (roles.manage). Consultar usuarios o cambiar el perfil de alguien no da acceso a esta sección.
+const READ = ['roles.manage'];
 export const routes = [
   { path: '/roles', element: <RolesList />, perm: READ },
   { path: '/roles/matrix', element: <Matrix />, perm: READ },
