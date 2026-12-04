@@ -28,7 +28,8 @@ model organizations {
   timezone        String           @default("America/La_Paz")
   plan_id         Int
   storage_used_mb Int              @default(0)
-  active          Int              @default(1)
+  active          Int              @default(1) // 0 = suscripción cancelada
+  plan_until      String? // vigencia de la suscripción (AAAA-MM-DD); NULL = sin vencimiento
   plan            plans            @relation(fields: [plan_id], references: [id])
   branches        branches[]
   services        services[]
@@ -79,7 +80,7 @@ model services {
 model users {
   id                  Int       @id @default(autoincrement())
   code                String?   @unique
-  org_id              Int
+  org_id              Int?      // NULL: personal de plataforma, sin centro médico
   username            String    @unique
   full_name           String
   email               String    @unique
@@ -90,11 +91,13 @@ model users {
   must_change_pw      Int       @default(1)
   failed_attempts     Int       @default(0)
   locked              Int       @default(0)
+  totp_secret         String? // doble factor (TOTP, base32)
+  totp_enabled        Int       @default(0) // 1 = ya escaneó el código y lo confirmó
   active              Int       @default(1)
   theme               String    @default("light")
   patient_id          Int?
   created_at          String    @default(dbgenerated("to_char(timezone('utc', now()), 'YYYY-MM-DD HH24:MI:SS')"))
-  org                 organizations @relation(fields: [org_id], references: [id])
+  org                 organizations? @relation(fields: [org_id], references: [id])
   patient             patients?     @relation(fields: [patient_id], references: [id])
 
   sessions             sessions[]

@@ -6,7 +6,7 @@
 //   - audit(req, e)    → única forma de escribir en la bitácora.
 //   - orgScope / owned → única forma de aislar los datos de cada organización.
 // Así la regla es idéntica en todo el sistema y basta revisarla en un solo lugar.
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { all, get, db, prisma } from './db.js';
 
@@ -21,8 +21,11 @@ export const fail = (status, msg) => { throw new HttpError(status, msg); };
 const ACTIVE = () => `ur.revoked_at IS NULL AND ur.valid_from <= '${today()}' AND (ur.valid_to IS NULL OR ur.valid_to >= '${today()}')`;
 export async function loadUser(id) {
   const u = await get(`SELECT u.id,u.org_id,u.username,u.full_name,u.email,u.phone,u.theme,u.must_change_pw,u.patient_id,u.active,u.locked,
-    o.trade_name org_name, o.timezone, o.active org_active FROM users u JOIN organizations o ON o.id=u.org_id WHERE u.id=?`, id);
+    COALESCE(o.trade_name, 'Plataforma') org_name, o.timezone, COALESCE(o.active, 1) org_active, o.plan_until
+    FROM users u LEFT JOIN organizations o ON o.id=u.org_id WHERE u.id=?`, id);   // sin organización: personal de plataforma
   if (!u) return null;
+  // Suscripción vigente: el personal de plataforma no depende de ninguna; el resto, de la de su organización
+  u.plan_active = !u.org_id || (u.org_active === 1 && (!u.plan_until || u.plan_until >= today()));
   const roles = await all(`SELECT r.id,r.code,r.name,r.global,ur.phi_level FROM user_roles ur JOIN roles r ON r.id=ur.role_id
     WHERE ur.user_id=? AND ${ACTIVE()}`, id);
   u.roles = roles.map(r => ({ id: r.id, code: r.code, name: r.name }));
@@ -32,6 +35,8 @@ export async function loadUser(id) {
     WHERE ur.user_id=? AND ${ACTIVE()}`, id)).map(r => r.p);
   return u;
 }
+// [Seguridad SaaS] Sin suscripción vigente nadie de la organización usa el sistema (ver preHandler en app.js).
+export const PLAN_MSG = 'Su organización ya no tiene un plan activo. Contacte con el administrador de su organización.';
 export const can = (user, perm) => !!user && (Array.isArray(perm) ? perm.some(p => user.perms.includes(p)) : user.perms.includes(perm));
 
 // preHandler de Fastify: { preHandler: guard('patients.read') } o guard(['a','b']) (cualquiera)
@@ -87,7 +92,7 @@ export async function createSession(userId) {
 // [Principio: Mediación completa]
 // Ningún acceso se da por bueno de antemano: en CADA petición se vuelve a comprobar todo desde la base de datos.
 //   1. Que la sesión exista y no haya expirado (30 min de inactividad).
-//   2. Que la cuenta siga activa, no esté bloqueada y su organización no esté suspendida.
+//   2. Que la cuenta siga activa y no esté bloqueada; la suscripción de su organización se revisa en app.js.
 //   3. Su rol vigente hoy y sus permisos actuales (loadUser), no los que tenía al iniciar sesión.
 // Por eso una baja, un bloqueo o un permiso retirado tienen efecto inmediato, sin esperar a que cierre sesión.
 export async function sessionUser(token) {
@@ -96,10 +101,26 @@ export async function sessionUser(token) {
   if (!s || s.expires_at < Date.now()) { if (s) await prisma.sessions.delete({ where: { token } }); return null; }
   await prisma.sessions.update({ where: { token }, data: { expires_at: BigInt(Date.now() + SESSION_MS) } }); // ventana deslizante
   const u = await loadUser(s.user_id);
-  if (!u || !u.active || u.locked || !u.org_active) return null;
+  if (!u || !u.active || u.locked) return null;
   u.session_expires = Date.now() + SESSION_MS;
   return u;
 }
+
+// ───────── Doble factor de autenticación (TOTP, RFC 6238) ─────────
+// [OWASP A07] Además de la contraseña, cada ingreso exige el código de 6 dígitos que genera la aplicación autenticadora
+// (Google Authenticator, Microsoft Authenticator…) a partir de un secreto que el usuario escanea como código QR.
+// HMAC-SHA1 sobre el número de intervalo de 30 s; se acepta el intervalo anterior y el siguiente por desfase de reloj.
+// ponytail: el secreto se guarda en claro en la BD (debe poder leerse para verificar); cifrarlo con una clave del entorno si la BD se comparte.
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+export const newTotpSecret = () => Array.from(randomBytes(32), b => B32[b & 31]).join('');   // 160 bits
+const b32 = s => Buffer.from(s.replace(/./g, c => B32.indexOf(c).toString(2).padStart(5, '0')).match(/.{8}/g).map(b => parseInt(b, 2)));
+export function totp(secret, t = Date.now()) {
+  const c = Buffer.alloc(8); c.writeBigUInt64BE(BigInt(Math.floor(t / 30000)));
+  const h = createHmac('sha1', b32(secret)).update(c).digest();
+  return String((h.readUInt32BE(h[19] & 15) & 0x7fffffff) % 1e6).padStart(6, '0');
+}
+export const checkTotp = (secret, code) => [-1, 0, 1].some(w => totp(secret, Date.now() + w * 30000) === code);
+export const otpauthUri = (secret, email) => `otpauth://totp/MedicalSys:${encodeURIComponent(email)}?secret=${secret}&issuer=MedicalSys&digits=6&period=30`;
 
 // ───────── Helpers para módulos ─────────
 // [OWASP A01 Control de acceso roto]

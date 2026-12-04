@@ -6,7 +6,7 @@ import './index.css';
 import { AuthProvider, useAuth } from './lib/auth.jsx';
 import { routes } from './routes.js';
 import Shell from './layout/Shell.jsx';
-import { Login, ChangePassword } from './layout/Auth.jsx';
+import { Login, ChangePassword, PlanInactive } from './layout/Auth.jsx';
 import { ConfirmProvider, Forbidden, Loading, ToastHost } from './components/ui.jsx';
 
 // Ruta protegida por permiso → página "sin permiso" (RF-06)
@@ -19,6 +19,7 @@ function App() {
   const { me } = useAuth();
   if (me === undefined) return <Loading />;
   if (!me) return <Login />;
+  if (!me.plan_active) return <PlanInactive />;
   if (me.must_change_pw) return <ChangePassword forced />;
   return (
     <Routes>

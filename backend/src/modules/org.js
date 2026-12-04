@@ -1,7 +1,7 @@
 // Organización y plataforma: RF-10 (organización), RF-11 (sucursales), RF-12 (tarifario), RF-13 (plan y consumo),
 // administración de plataforma (organizaciones y planes).
 import { all, get, db, tx } from '../db.js';
-import { guard, audit, fail, parse, z, zx, orgScope, owned } from '../core.js';
+import { guard, audit, fail, parse, z, zx, orgScope, owned, today } from '../core.js';
 
 const TIMEZONES = new Set(Intl.supportedValuesOf('timeZone'));
 const SERVICE_TYPES = ['consulta', 'procedimiento', 'estudio', 'otro'];
@@ -11,6 +11,7 @@ const bool = zx.bool.optional().default(false);
 // Organización objetivo: la propia, o ?org_id / body.org_id si el usuario es global.
 const targetOrg = async (req, explicit) => {
   const id = req.user.global && explicit ? Number(explicit) : req.user.org_id;
+  if (!id) fail(400, 'Seleccione una organización');   // personal de plataforma: no pertenece a ninguna
   if (!await db().organizations.findUnique({ where: { id } })) fail(404, 'Organización no encontrada');
   return id;
 };
@@ -21,8 +22,10 @@ export async function usage(orgId) {
     FROM organizations o JOIN plans p ON p.id=o.plan_id WHERE o.id=?`, orgId);
   if (!o) fail(404, 'Organización no encontrada');
   const active = model => db()[model].count({ where: { org_id: orgId, active: 1 } });
+  const status = !o.active ? 'cancelada' : o.plan_until && o.plan_until < today() ? 'vencida' : 'vigente';
   return {
     org: { id: o.id, legal_name: o.legal_name, trade_name: o.trade_name, email: o.email, timezone: o.timezone, active: o.active, plan_id: o.plan_id },
+    subscription: { status, active: status === 'vigente', until: o.plan_until },
     plan: { id: o.plan_id, name: o.plan_name, max_users: o.max_users, max_branches: o.max_branches, max_storage_mb: o.max_storage_mb },
     usage: [
       { key: 'users', label: 'Usuarios activos', used: await active('users'), max: o.max_users, unit: '' },
@@ -165,16 +168,49 @@ export default async function (app) {
   app.get('/api/platform/plans', { preHandler: guard('platform.orgs') }, async () =>
     all('SELECT p.*, (SELECT COUNT(*) FROM organizations o WHERE o.plan_id=p.id) orgs FROM plans p ORDER BY p.id'));
 
+  // Planes de suscripción: solo el administrador de plataforma los crea y edita.
+  const PlanData = z.object({ name: zx.str(), max_users: z.coerce.number().int().min(1, 'mínimo 1'), max_branches: z.coerce.number().int().min(1, 'mínimo 1'),
+    max_storage_mb: z.coerce.number().int().min(1, 'mínimo 1') });
+  const sameName = (name, not) => db().plans.findFirst({ where: { name: { equals: name, mode: 'insensitive' }, ...(not ? { id: { not } } : {}) } });
+
+  app.post('/api/platform/plans', { preHandler: guard('platform.orgs') }, async req => {
+    const d = parse(PlanData, req.body);
+    if (await sameName(d.name)) fail(409, `Ya existe el plan ${d.name}`);
+    const { id } = await db().plans.create({ data: d });
+    await audit(req, { area: 'plataforma', action: 'crear_plan', detail: { id, ...d } });
+    return { id };
+  });
+
+  app.put('/api/platform/plans/:id', { preHandler: guard('platform.orgs') }, async req => {
+    const plan = await db().plans.findUnique({ where: { id: parse(zx.id, req.params.id) } }) || fail(404, 'Plan no encontrado');
+    const d = parse(PlanData, req.body);
+    if (await sameName(d.name, plan.id)) fail(409, `Ya existe el plan ${d.name}`);
+    // No se pueden bajar los límites por debajo del consumo de alguna organización suscrita
+    for (const o of await db().organizations.findMany({ where: { plan_id: plan.id }, select: { id: true } })) {
+      const u = await usage(o.id);
+      const over = u.usage.filter(x => x.used > d[x.key === 'storage' ? 'max_storage_mb' : `max_${x.key}`]);
+      if (over.length) fail(409, `${u.org.trade_name} supera los nuevos límites en: ${over.map(x => x.label.toLowerCase()).join(', ')}`);
+    }
+    await db().plans.update({ where: { id: plan.id }, data: d });
+    await audit(req, { area: 'plataforma', action: 'editar_plan', detail: { id: plan.id, antes: plan, despues: d } });
+    return { ok: true };
+  });
+
   app.get('/api/platform/orgs', { preHandler: guard('platform.orgs') }, async () => {
     const out = [];
     for (const o of await db().organizations.findMany({ select: { id: true }, orderBy: { trade_name: 'asc' } })) out.push(await usage(o.id));
     return out;
   });
 
+  // ───────── Suscripciones (solo el administrador de plataforma) ─────────
+  // Vigente = activa (no cancelada) y con plan_until no vencido. Sin suscripción vigente nadie de la organización usa el sistema.
+  const Until = zx.date.refine(v => v >= today(), 'la vigencia no puede terminar antes de hoy');
+  const nextYear = () => `${Number(today().slice(0, 4)) + 1}${today().slice(4)}`;
+
   app.post('/api/platform/orgs', { preHandler: guard('platform.orgs') }, async req => {
-    const d = parse(OrgData.extend({ plan_id: zx.id, branch_name: zx.str(), branch_address: zx.opt, branch_phone: zx.opt }), req.body);
+    const d = parse(OrgData.extend({ plan_id: zx.id, plan_until: Until.nullish(), branch_name: zx.str(), branch_address: zx.opt, branch_phone: zx.opt }), req.body);
     if (!await db().plans.findUnique({ where: { id: d.plan_id } })) fail(400, 'Plan inexistente');
-    const { id } = await db().organizations.create({ data: { legal_name: d.legal_name, trade_name: d.trade_name, email: d.email ?? null, timezone: d.timezone, plan_id: d.plan_id,
+    const { id } = await db().organizations.create({ data: { legal_name: d.legal_name, trade_name: d.trade_name, email: d.email ?? null, timezone: d.timezone, plan_id: d.plan_id, plan_until: d.plan_until ?? nextYear(),
       branches: { create: { name: d.branch_name, address: d.branch_address, phone: d.branch_phone, is_main: 1 } } } });
     await audit(req, { area: 'plataforma', action: 'crear_organizacion', detail: { org_id: id, trade_name: d.trade_name, plan_id: d.plan_id } });
     return { id };
@@ -182,13 +218,13 @@ export default async function (app) {
 
   app.put('/api/platform/orgs/:id/plan', { preHandler: guard('platform.orgs') }, async req => {
     const orgId = parse(zx.id, req.params.id);
-    const { plan_id } = parse(z.object({ plan_id: zx.id }), req.body);
+    const { plan_id, plan_until } = parse(z.object({ plan_id: zx.id, plan_until: Until.nullish() }), req.body);
     const plan = await db().plans.findUnique({ where: { id: plan_id } }) || fail(400, 'Plan inexistente');
     const u = await usage(orgId);
     const over = u.usage.filter(x => (x.key === 'users' || x.key === 'branches' || x.key === 'storage') && x.used > plan[`max_${x.key === 'storage' ? 'storage_mb' : x.key}`]);
     if (over.length) fail(409, `El plan ${plan.name} no cubre el consumo actual: ${over.map(x => x.label.toLowerCase()).join(', ')}`);
-    await db().organizations.update({ where: { id: orgId }, data: { plan_id } });
-    await audit(req, { area: 'plataforma', action: 'cambiar_plan', detail: { org_id: orgId, from: u.plan.id, to: plan_id } });
+    await db().organizations.update({ where: { id: orgId }, data: { plan_id, ...(plan_until ? { plan_until } : {}) } });
+    await audit(req, { area: 'plataforma', action: 'cambiar_plan', detail: { org_id: orgId, from: u.plan.id, to: plan_id, vigencia_antes: u.subscription.until, vigencia: plan_until ?? u.subscription.until } });
     return { ok: true };
   });
 
@@ -199,7 +235,7 @@ export default async function (app) {
     if (!active && orgId === req.user.org_id) fail(400, 'No puede desactivar su propia organización');
     await db().organizations.update({ where: { id: orgId }, data: { active: active ? 1 : 0 } });
     if (!active) await db().sessions.deleteMany({ where: { user: { org_id: orgId } } });
-    await audit(req, { area: 'plataforma', action: active ? 'activar_organizacion' : 'desactivar_organizacion', severity: active ? 'info' : 'warning', detail: { org_id: orgId } });
+    await audit(req, { area: 'plataforma', action: active ? 'reactivar_suscripcion' : 'cancelar_suscripcion', severity: active ? 'info' : 'warning', detail: { org_id: orgId } });
     return { ok: true };
   });
 }

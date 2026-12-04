@@ -1,4 +1,7 @@
-import { Progress } from '../../components/ui.jsx';
+import { useSearchParams } from 'react-router-dom';
+import { useAuth } from '../../lib/auth.jsx';
+import { qs } from '../../lib/api.js';
+import { Progress, Badge, Select, useApi } from '../../components/ui.jsx';
 
 const num = n => Number(n || 0).toLocaleString('es-BO');
 export const pctOf = (used, max) => (max ? Math.round((used / max) * 100) : 0);
@@ -21,3 +24,20 @@ export function UsageRow({ u, compact }) {
 }
 
 export const tzOptions = list => (list || ['America/La_Paz']).map(t => [t, t.replace(/_/g, ' ')]);
+
+// Estado de la suscripción: vigente · vencida · cancelada
+const SUB = { vigente: ['ok', 'Vigente'], vencida: ['danger', 'Vencida'], cancelada: ['danger', 'Cancelada'] };
+export const SubBadge = ({ s }) => { const [t, l] = SUB[s.status] || ['muted', s.status]; return <Badge tone={t}>{l}</Badge>; };
+export const untilText = s => s.until ? `hasta ${s.until.split('-').reverse().join('/')}` : 'sin vencimiento';
+
+// Organización sobre la que se trabaja: la propia, o la elegida (?org_id) por el administrador de plataforma
+export function useOrgParam() {
+  const { me } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const id = me.org_id ? '' : params.get('org_id') || '';
+  const orgs = useApi(me.org_id ? null : '/api/platform/orgs');
+  const pick = v => setParams(p => { const n = new URLSearchParams(p); if (v) n.set('org_id', v); else n.delete('org_id'); return n; }, { replace: true });
+  const picker = !me.org_id && <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 16 }}>Organización
+    <Select value={id} onChange={e => pick(e.target.value)} placeholder="Seleccione…" options={(orgs.data || []).map(o => [String(o.org.id), o.org.trade_name])} /></label>;
+  return { id, q: qs({ org_id: id }), ready: !!me.org_id || !!id, picker };
+}

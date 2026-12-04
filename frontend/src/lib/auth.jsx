@@ -18,10 +18,16 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     const fn = () => { setMe(m => { if (m) setExpiredMsg('Tu sesión venció. Vuelve a ingresar.'); return null; }); };
     window.addEventListener('session-expired', fn);
-    return () => window.removeEventListener('session-expired', fn);
-  }, []);
+    window.addEventListener('plan-inactive', refresh);   // la suscripción venció o se canceló durante la sesión
+    return () => { window.removeEventListener('session-expired', fn); window.removeEventListener('plan-inactive', refresh); };
+  }, [refresh]);
 
-  const login = async (email, password) => { await api.post('/api/auth/login', { email, password }); setExpiredMsg(null); await refresh(); };
+  // Doble factor: sin código responde { mfa: 'setup' | 'required' } y no abre sesión
+  const login = async (email, password, code) => {
+    const r = await api.post('/api/auth/login', { email, password, code });
+    if (!r.mfa) { setExpiredMsg(null); await refresh(); }
+    return r;
+  };
   const logout = async (msg) => { await api.post('/api/auth/logout').catch(() => {}); setExpiredMsg(typeof msg === 'string' ? msg : null); setMe(null); };
   const setTheme = async theme => {
     localStorage.theme = theme; document.documentElement.dataset.theme = theme;

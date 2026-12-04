@@ -30,11 +30,11 @@ export default async function (app) {
       };
     }
 
-    if (can(u, 'org.plan')) {
+    if (can(u, 'org.plan') && u.org_id) {   // plan propio; el personal de plataforma los ve todos en /platform
       const o = await db().organizations.findUnique({ where: { id: u.org_id }, include: { plan: true } });
       const active = { where: { org_id: u.org_id, active: 1 } };
       if (o) panels.plan = {
-        name: o.plan.name,
+        name: o.plan.name, until: o.plan_until, active: u.plan_active,
         items: [
           { key: 'users', label: 'Usuarios activos', used: await db().users.count(active), max: o.plan.max_users },
           { key: 'branches', label: 'Sucursales activas', used: await db().branches.count(active), max: o.plan.max_branches },

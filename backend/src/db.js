@@ -50,40 +50,41 @@ export function checkPassword(pw, stored) {
 }
 export const userCode = id => `USR-${String(id).padStart(5, '0')}`;
 
-// Catálogo de permisos: area.funcion → etiqueta. Fuente única de verdad.
+// Catálogo de permisos: area.funcion → [área, etiqueta, detalle]. Fuente única de verdad.
+// Mismo orden, áreas y nombres que la "Matriz de Roles.xlsx": la matriz de la aplicación y su Excel se arman con este orden.
 export const PERMISSIONS = {
-  'platform.orgs': ['Plataforma', 'Gestionar organizaciones y planes'],
-  'org.manage': ['Organización', 'Editar organización y sucursales'],
-  'org.tariff': ['Organización', 'Gestionar tarifario'],
-  'org.plan': ['Organización', 'Ver plan y consumo'],
-  'users.read': ['Usuarios', 'Ver cuentas del personal'],
-  'users.manage': ['Usuarios', 'Alta, edición, baja y desbloqueo de cuentas'],
-  'roles.assign': ['Usuarios', 'Asignar y revocar roles'],
-  'roles.manage': ['Usuarios', 'Crear y editar roles y matriz'],
-  'patients.read': ['Pacientes', 'Buscar y ver pacientes'],
-  'patients.write': ['Pacientes', 'Registrar y editar pacientes'],
-  'patients.cross': ['Pacientes', 'Acceso a pacientes de otro centro'],
-  'agenda.read_all': ['Agenda', 'Ver todas las citas'],
-  'agenda.read_own': ['Agenda', 'Ver citas propias'],
-  'agenda.write': ['Agenda', 'Agendar, reprogramar y cambiar estado'],
-  'agenda.config': ['Agenda', 'Horarios, ausencias y bloqueos'],
-  'resources.manage': ['Agenda', 'Gestionar recursos físicos'],
-  'clinical.read': ['Historia clínica', 'Consultar expediente'],
-  'clinical.write': ['Historia clínica', 'Encuentros, diagnósticos y notas'],
-  'clinical.sign': ['Historia clínica', 'Firmar, anular y addendum'],
-  'clinical.vitals': ['Historia clínica', 'Registrar signos vitales'],
-  'clinical.allergies': ['Historia clínica', 'Registrar alergias y antecedentes'],
-  'clinical.prescribe': ['Historia clínica', 'Emitir recetas'],
-  'studies.order': ['Estudios', 'Solicitar estudios'],
-  'studies.read': ['Estudios', 'Ver órdenes de estudio'],
-  'studies.results': ['Estudios', 'Actualizar estado y registrar resultados'],
-  'professionals.read': ['Profesionales', 'Ver profesionales'],
-  'professionals.manage': ['Profesionales', 'Registrar profesionales'],
-  'audit.read': ['Auditoría', 'Consultar bitácora'],
-  'audit.verify': ['Auditoría', 'Verificar integridad'],
-  'audit.export': ['Auditoría', 'Exportar bitácora'],
-  'portal.access': ['Portal paciente', 'Gestionar accesos a mis datos'],
+  'platform.orgs': ['Plataforma', 'Alta de organizaciones', 'Alta, activación y suspensión de organizaciones; planes y suscripciones'],
+  'org.manage': ['Organización', 'Organización y sucursales', 'Editar datos de la organización y sus sucursales'],
+  'org.tariff': ['Organización', 'Tarifario', 'Gestionar el tarifario de prestaciones'],
+  'org.plan': ['Organización', 'Suscripción y planes', 'Ver plan contratado y consumo'],
+  'users.read': ['Identidad', 'Adm. de Usuarios: Consulta', 'Ver cuentas del personal'],
+  'users.manage': ['Identidad', 'Adm. de Usuarios: Altas y bajas', 'Alta, edición, baja y desbloqueo de cuentas'],
+  'roles.assign': ['Identidad', 'Adm. de Usuarios: Cambio perfil', 'Asignar y revocar roles'],
+  'roles.manage': ['Identidad', 'Adm. de Usuarios: Roles y matriz', 'Crear y editar roles y la matriz'],
+  'patients.read': ['Pacientes', 'Ficha del paciente', 'Buscar y ver pacientes'],
+  'patients.write': ['Pacientes', 'Registro de pacientes', 'Registrar y editar pacientes'],
+  'agenda.read_all': ['Agenda', 'Citas de la organización', 'Ver todas las citas'],
+  'agenda.read_own': ['Agenda', 'Citas propias', 'Ver citas propias'],
+  'agenda.write': ['Agenda', 'Citas', 'Agendar, reprogramar y cambiar estado'],
+  'agenda.config': ['Agenda', 'Disponibilidad y bloqueos', 'Horarios, ausencias y bloqueos'],
+  'resources.manage': ['Agenda', 'Reservas y recursos', 'Gestionar recursos físicos'],
+  'clinical.read': ['Historia clínica', 'Expediente clínico', 'Consultar expediente'],
+  'clinical.write': ['Historia clínica', 'Registro de encuentros', 'Encuentros, diagnósticos y notas'],
+  'clinical.sign': ['Historia clínica', 'Firma y addendum', 'Firmar, anular y addendum'],
+  'clinical.vitals': ['Historia clínica', 'Signos vitales', 'Registrar signos vitales'],
+  'clinical.allergies': ['Historia clínica', 'Alergias y antecedentes', 'Registrar alergias y antecedentes'],
+  'clinical.prescribe': ['Historia clínica', 'Recetas', 'Emitir recetas'],
+  'studies.order': ['Estudios', 'Solicitud de estudios', 'Solicitar estudios'],
+  'studies.read': ['Estudios', 'Órdenes de estudio', 'Ver órdenes de estudio'],
+  'studies.results': ['Estudios', 'Resultados', 'Actualizar estado y registrar resultados'],
+  'professionals.read': ['Profesionales', 'Consulta de profesionales', 'Ver profesionales'],
+  'professionals.manage': ['Profesionales', 'Registro de profesionales', 'Registrar profesionales'],
+  'audit.read': ['Auditoría', 'Registro de auditoría', 'Consultar bitácora'],
+  'audit.verify': ['Auditoría', 'Verificación de integridad', 'Verificar integridad de la bitácora'],
+  'audit.export': ['Auditoría', 'Exportación de auditoría', 'Exportar bitácora'],
+  'portal.access': ['Portal', 'Accesos a mis datos', 'Gestionar quién accede a mis datos (portal del paciente)'],
 };
+export const PERM_ORDER = Object.keys(PERMISSIONS);
 
 // [Principio: Segregación de funciones]
 // Quien administra los accesos no puede ser quien los audita, ni quien ve historias clínicas. Se impone en dos niveles:
@@ -109,27 +110,29 @@ export function permConflict(perms) {
 }
 
 // [Principio: Mínimo privilegio]
-// Los permisos son pequeños (31 acciones concretas del catálogo PERMISSIONS) y cada rol recibe solo los que su trabajo
+// Los permisos son pequeños (30 acciones concretas del catálogo PERMISSIONS) y cada rol recibe solo los que su trabajo
 // exige. Ejemplo: Laboratorio tiene 3 (buscar pacientes, ver órdenes de estudio y registrar resultados); no puede abrir
 // la historia clínica, agendar ni administrar usuarios. Cada ruta exige su permiso con guard() y, además, needPhi()
 // limita el nivel de información clínica visible de cada asignación. Si una cuenta se compromete, el daño queda acotado.
+// Mismo orden (1 a 11) y modelo de control de acceso que la "Matriz de Roles.xlsx". Un rol creado desde la aplicación es RBAC.
 const ROLES = [
-  // code, nombre, global, permisos
-  ['platform_admin', 'Admin. de plataforma', 1, ['platform.orgs', 'org.plan', 'users.read']],
-  ['security_officer', 'OSI', 1, ['users.read', 'users.manage', 'roles.assign', 'roles.manage']],
-  ['org_admin', 'Admin. de organización', 0, ['org.manage', 'org.tariff', 'org.plan', 'users.read', 'users.manage', 'roles.assign', 'patients.read', 'patients.write', 'agenda.read_all', 'agenda.write', 'agenda.config', 'resources.manage', 'professionals.read', 'professionals.manage']],
-  ['auditor_internal', 'Auditor interno', 0, ['audit.read', 'audit.verify', 'audit.export']],
-  ['auditor_external', 'Auditor externo', 0, ['audit.read']],
-  ['doctor', 'Médico', 0, ['patients.read', 'patients.write', 'agenda.read_own', 'clinical.read', 'clinical.write', 'clinical.sign', 'clinical.vitals', 'clinical.allergies', 'clinical.prescribe', 'studies.order', 'studies.read', 'professionals.read']],
-  ['nurse', 'Enfermería', 0, ['patients.read', 'patients.write', 'agenda.read_all', 'agenda.write', 'clinical.read', 'clinical.vitals', 'studies.read', 'studies.results', 'professionals.read']],
-  ['lab', 'Laboratorio', 0, ['patients.read', 'studies.read', 'studies.results']],
-  ['reception', 'Recepción', 0, ['patients.read', 'patients.write', 'patients.cross', 'agenda.read_all', 'agenda.write', 'resources.manage', 'professionals.read']],
-  ['intern', 'Pasante de medicina', 0, ['patients.read', 'clinical.read', 'clinical.vitals', 'clinical.allergies']],
-  ['patient', 'Paciente', 0, ['portal.access']],
-  ['scheduler', 'Recepcionista', 0, ['patients.read', 'agenda.read_all', 'agenda.write', 'agenda.config', 'resources.manage', 'professionals.read']],
+  // code, nombre, global, permisos, modelo
+  ['platform_admin', 'Admin. de plataforma', 1, ['platform.orgs', 'org.manage', 'org.tariff', 'org.plan', 'users.read'], 'MAC'],
+  ['security_officer', 'OSI', 1, ['users.read', 'users.manage', 'roles.assign', 'roles.manage'], 'MAC'],
+  ['auditor_internal', 'Auditor interno', 0, ['audit.read', 'audit.verify', 'audit.export'], 'MAC'],
+  ['auditor_external', 'Auditor externo', 0, ['audit.read'], 'DAC'],
+  ['org_admin', 'Admin. de organización', 0, ['org.plan', 'users.read', 'users.manage', 'roles.assign', 'patients.read', 'patients.write', 'agenda.read_all', 'agenda.write', 'agenda.config', 'resources.manage', 'professionals.read', 'professionals.manage'], 'MAC'],
+  ['doctor', 'Médico', 0, ['patients.read', 'patients.write', 'agenda.read_own', 'clinical.read', 'clinical.write', 'clinical.sign', 'clinical.vitals', 'clinical.allergies', 'clinical.prescribe', 'studies.order', 'studies.read', 'professionals.read'], 'MAC'],
+  ['intern', 'Pasante de medicina', 0, ['patients.read', 'clinical.read', 'clinical.vitals', 'clinical.allergies'], 'DAC'],
+  ['nurse', 'Enfermería', 0, ['patients.read', 'patients.write', 'agenda.read_all', 'agenda.write', 'clinical.read', 'clinical.vitals', 'studies.read', 'studies.results', 'professionals.read'], 'MAC'],
+  ['lab', 'Laboratorio', 0, ['patients.read', 'studies.read', 'studies.results'], 'MAC'],
+  ['reception', 'Recepción', 0, ['patients.read', 'patients.write', 'agenda.read_all', 'agenda.write', 'resources.manage', 'professionals.read'], 'MAC'],
+  ['patient', 'Paciente', 0, ['portal.access'], 'DAC'],
 ];
-const ASSIGNABLE = { security_officer: ['org_admin', 'auditor_internal', 'auditor_external', 'doctor', 'nurse', 'lab', 'reception', 'intern', 'patient', 'scheduler'],
-  org_admin: ['doctor', 'nurse', 'lab', 'reception', 'intern', 'patient', 'scheduler'] };
+export const ROLE_ORDER = ROLES.map(r => r[0]);
+export const ROLE_MODEL = Object.fromEntries(ROLES.map(r => [r[0], r[4]]));
+const ASSIGNABLE = { security_officer: ['org_admin', 'auditor_internal', 'auditor_external', 'doctor', 'nurse', 'lab', 'reception', 'intern', 'patient'],
+  org_admin: ['doctor', 'nurse', 'lab', 'reception', 'intern', 'patient'] };
 
 async function seed() {
   const q = db();
@@ -137,8 +140,8 @@ async function seed() {
     { id: 1, name: 'Básico', max_users: 10, max_branches: 2, max_storage_mb: 1024 },
     { id: 2, name: 'Profesional', max_users: 50, max_branches: 10, max_storage_mb: 10240 }] });
   await q.organizations.createMany({ data: [
-    { id: 1, legal_name: 'Clínica San Gabriel S.R.L.', trade_name: 'Clínica San Gabriel', email: 'contacto@sangabriel.bo', plan_id: 2, storage_used_mb: 2310 },
-    { id: 2, legal_name: 'Centro Médico Norte S.A.', trade_name: 'Centro Médico Norte', email: 'info@cmnorte.bo', plan_id: 1, storage_used_mb: 410 }] });
+    { id: 1, legal_name: 'Clínica San Gabriel S.R.L.', trade_name: 'Clínica San Gabriel', email: 'contacto@sangabriel.bo', plan_id: 2, plan_until: '2027-12-31', storage_used_mb: 2310 },
+    { id: 2, legal_name: 'Centro Médico Norte S.A.', trade_name: 'Centro Médico Norte', email: 'info@cmnorte.bo', plan_id: 1, plan_until: '2027-12-31', storage_used_mb: 410 }] });
   await q.branches.createMany({ data: [
     { org_id: 1, name: 'Casa matriz', address: 'Av. Arce 2100, La Paz', phone: '2-2441100', is_main: 1 },
     { org_id: 1, name: 'Sucursal Sur', address: 'Calle 21 de Calacoto', phone: '2-2779900' },
@@ -159,23 +162,26 @@ async function seed() {
     P(4, 2, '5544332', 'Jorge', 'Méndez Suárez', '1968-01-30', 'M', '+59175556677', null, 'Equipetrol, Santa Cruz', 'Elena Suárez', '+59177778899', 'Esposa'),
     P(5, 2, '4821733', 'María', 'Quispe Mamani', '1985-03-12', 'F', '+59171234567', null, 'Santa Cruz', null, null, null)] });
 
+  // Cuentas personales con el estándar nombre.apellido@medicalsys.bo (nunca por rol: no hay cuentas genéricas)
   const users = [
-    // username, nombre, org, rol, patient_id
-    ['plataforma', 'Ana Plataforma', 1, 'platform_admin'],
-    ['osi', 'Raúl Seguridad', 1, 'security_officer'],
-    ['auditor', 'Inés Auditora', 1, 'auditor_internal'],
-    ['auditorext', 'Pablo Externo', 1, 'auditor_external'],
-    ['admin', 'Laura Gutiérrez', 1, 'org_admin'],
-    ['medico', 'Dr. Andrés Paredes', 1, 'doctor'],
-    ['medica2', 'Dra. Silvia Ramos', 1, 'doctor'],
-    ['pasante', 'Diego Pasante', 1, 'intern'],
-    ['enfermeria', 'Carmen Flores', 1, 'nurse'],
-    ['laboratorio', 'Hugo Laboratorio', 1, 'lab'],
-    ['recepcion', 'Sofía Recepción', 1, 'reception'],
-    ['norte', 'Marco Recepción Norte', 2, 'reception'],
-    ['norteadmin', 'Elsa Admin Norte', 2, 'org_admin'],
-    ['paciente', 'María Quispe Mamani', 1, 'patient', 1],
-    ['nuevo', 'Usuario Nuevo', 1, 'reception', null, 1],   // contraseña temporal
+    // username, nombre, org, rol, patient_id, contraseña temporal
+    ['alvaro.torrez', 'Álvaro Ariel Torrez Calle', null, 'platform_admin'],   // sin organización: gestiona todas
+    ['camila.rodas', 'Camila Nicole Rodas Miranda', 1, 'security_officer'],
+    ['valeria.rojas', 'Valeria Rojas', 1, 'security_officer'],
+    ['martin.vargas', 'Martín Vargas', 1, 'security_officer'],
+    ['ines.salazar', 'Inés Salazar', 1, 'auditor_internal'],
+    ['pablo.aguilar', 'Pablo Aguilar', 1, 'auditor_external'],
+    ['jose.yujra', 'Jose Antonio Favian Yujra Yana', 1, 'org_admin'],
+    ['elsa.montano', 'Elsa Montaño', 2, 'org_admin'],
+    ['franco.parra', 'Franco Jhoel Parra Aguilar', 1, 'doctor'],
+    ['silvia.ramos', 'Dra. Silvia Ramos', 1, 'doctor'],
+    ['diego.cespedes', 'Diego Céspedes', 1, 'intern'],
+    ['carmen.flores', 'Carmen Flores', 1, 'nurse'],
+    ['hugo.rivera', 'Hugo Rivera', 1, 'lab'],
+    ['juan.claros', 'Juan José Claros Suntura', 1, 'reception'],
+    ['marco.herrera', 'Marco Herrera', 2, 'reception'],
+    ['maria.quispe', 'María Quispe Mamani', 1, 'patient', 1],
+    ['lucas.molina', 'Lucas Molina', 1, 'reception', null, 1],   // contraseña temporal
   ];
   const pw = hashPassword('Medical2026!'), uid = {};
   for (const [u, full_name, org_id, role, pid, must] of users) {
@@ -200,10 +206,10 @@ async function seed() {
     ['R51', 'Cefalea'], ['A09', 'Diarrea y gastroenteritis de presunto origen infeccioso'], ['E78.5', 'Hiperlipidemia no especificada'], ['F41.1', 'Trastorno de ansiedad generalizada']]
     .map(([code, description]) => ({ code, description })) });
   await q.professionals.createMany({ data: [
-    { id: 1, org_id: 1, user_id: uid.medico, license_number: 'MP-12345', type: 'medico', modality: 'mixta' },
-    { id: 2, org_id: 1, user_id: uid.medica2, license_number: 'MP-23456', type: 'medico' },
-    { id: 3, org_id: 1, user_id: uid.enfermeria, license_number: 'EN-3321', type: 'enfermeria' },
-    { id: 4, org_id: 1, user_id: uid.laboratorio, license_number: 'LB-778', type: 'laboratorio' }] });
+    { id: 1, org_id: 1, user_id: uid['franco.parra'], license_number: 'MP-12345', type: 'medico', modality: 'mixta' },
+    { id: 2, org_id: 1, user_id: uid['silvia.ramos'], license_number: 'MP-23456', type: 'medico' },
+    { id: 3, org_id: 1, user_id: uid['carmen.flores'], license_number: 'EN-3321', type: 'enfermeria' },
+    { id: 4, org_id: 1, user_id: uid['hugo.rivera'], license_number: 'LB-778', type: 'laboratorio' }] });
   await q.professional_specialties.createMany({ data: [[1, 1], [1, 3], [2, 1], [2, 2], [4, 6]].map(([professional_id, specialty_id]) => ({ professional_id, specialty_id })) });
   await q.professional_branches.createMany({ data: [[1, 1], [1, 2], [2, 1], [3, 1], [4, 1]].map(([professional_id, branch_id]) => ({ professional_id, branch_id })) });
   const res = (name, kind, requires_sterilization = 0, sterilization_min = 0) => ({ org_id: 1, branch_id: 1, name, kind, requires_sterilization, sterilization_min });
@@ -222,9 +228,13 @@ export const isFresh = (await prisma.plans.count()) === 0;
 if (isFresh) await tx(seed);
 else await tx(addMissingRoles);
 
-// Bases ya sembradas: agrega los roles base que se sumaron después, sin tocar los existentes
+// Bases ya sembradas: alinea el catálogo de permisos (área y etiqueta) y agrega los roles base que se sumaron después,
+// sin tocar los permisos de los roles existentes
 async function addMissingRoles() {
-  const q = db(), have = new Set((await q.roles.findMany({ select: { code: true } })).map(r => r.code));
+  const q = db();
+  for (const [code, [area, label]] of Object.entries(PERMISSIONS))
+    await q.permissions.upsert({ where: { code }, create: { code, area, label }, update: { area, label } });
+  const have = new Set((await q.roles.findMany({ select: { code: true } })).map(r => r.code));
   for (const [code, name, global, perms] of ROLES.filter(([code]) => !have.has(code))) {
     const { id } = await q.roles.create({ data: { code, name, global, system: 1, permissions: { create: perms.map(perm_code => ({ perm_code })) } } });
     const owners = await q.roles.findMany({ where: { code: { in: Object.keys(ASSIGNABLE).filter(r => ASSIGNABLE[r].includes(code)) } } });

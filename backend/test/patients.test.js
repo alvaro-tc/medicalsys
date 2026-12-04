@@ -1,17 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 const { buildApp } = await import('../src/app.js');
+const { login: loginAs, loginRaw } = await import('./helpers.js');
 const app = await buildApp({ logger: false });
 
-async function login(username, password = 'Medical2026!') {
-  const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: `${username}@medicalsys.bo`, password } });
-  assert.equal(r.statusCode, 200, r.body);
-  const sid = r.cookies.find(c => c.name === 'sid').value;
-  return (method, url, payload) => app.inject({ method, url, payload, cookies: { sid } });
-}
+const login = (who, password) => loginAs(app, who, password);
 
 test('búsqueda paginada, registro y duplicado 409', async () => {
-  const a = await login('recepcion');
+  const a = await login('juan.claros');
   const page = (await a('GET', '/api/patients?q=quispe&page=1&size=10')).json();
   assert.equal(page.total, 1);
   assert.ok(Array.isArray((await a('GET', '/api/patients?q=48')).json()));
@@ -30,39 +26,19 @@ test('búsqueda paginada, registro y duplicado 409', async () => {
   const f = (await a('GET', '/api/patients/1')).json();
   assert.equal(f.access, 'own');
   assert.equal(f.clinical, undefined);
-  const m = (await (await login('medico'))('GET', '/api/patients/1')).json();
+  const m = (await (await login('franco.parra'))('GET', '/api/patients/1')).json();
   assert.ok(m.clinical && Array.isArray(m.encounters));
 });
 
-test('acceso entre centros con código y revocación', async () => {
-  const n = await login('norte');
+test('sin "Acceso otro centro (OTP)" en la matriz: el centro no puede pedir acceso', async () => {
+  const n = await login('marco.herrera');
   assert.equal((await n('GET', '/api/patients/2')).statusCode, 404);
-  const found = (await n('GET', '/api/access/lookup?doc_type=CI&doc_number=6120458')).json();
-  assert.equal(found.length, 1);
-  assert.equal(found[0].org_name, 'Clínica San Gabriel');
-  assert.ok(!found[0].masked_name.includes('Carlos'));
-  const req = await n('POST', '/api/access', { patient_id: found[0].patient_id, reason: 'Interconsulta' });
-  assert.equal(req.statusCode, 200, req.body);
-  const { id } = req.json();
-  // el paciente ve el código en su portal y lo dicta
-  const { get } = await import('../src/db.js');
-  const dev_code = (await get('SELECT code FROM patient_access WHERE id=?', id)).code;
-  assert.match(dev_code, /^\d{6}$/);
-  const wrong = dev_code === '000000' ? '111111' : '000000';
-  assert.equal((await n('POST', `/api/access/${id}/confirm`, { code: wrong })).statusCode, 400);
-  assert.equal((await n('GET', '/api/patients/2')).statusCode, 404);
-  assert.equal((await n('POST', `/api/access/${id}/confirm`, { code: dev_code })).statusCode, 200);
-  const f = (await n('GET', '/api/patients/2')).json();
-  assert.equal(f.access, 'shared');
-  assert.equal((await n('PUT', '/api/patients/2', { doc_number: '6120458', first_name: 'X', last_name: 'Y' })).statusCode, 403);
-  assert.ok((await n('GET', '/api/access')).json().some(r => r.id === id && r.status === 'active'));
-  assert.equal((await n('POST', `/api/access/${id}/revoke`)).statusCode, 200);
-  assert.equal((await n('GET', '/api/patients/2')).statusCode, 404);
+  assert.equal((await n('GET', '/api/access')).statusCode, 404);
 });
 
 test('portal: el paciente confirma y revoca', async () => {
-  const p = await login('paciente');
-  const n = await login('norte');
+  const p = await login('maria.quispe');
+  const n = await login('marco.herrera');
   const list = (await p('GET', '/api/portal/access')).json();
   const seeded = list.items.find(i => i.requesting_org === 'Centro Médico Norte' && i.status === 'pending');
   assert.ok(seeded, 'seed pendiente');

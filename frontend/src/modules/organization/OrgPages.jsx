@@ -5,13 +5,14 @@ import { api } from '../../lib/api.js';
 import { formData } from '../../lib/format.js';
 import { useAuth } from '../../lib/auth.jsx';
 import { useApi, Async, Table, Modal, useConfirm, Field, Check, Select, Badge, Alert, Button, Card, PageHeader, attempt, toast } from '../../components/ui.jsx';
-import { UsageRow, tzOptions } from './shared.jsx';
+import { UsageRow, tzOptions, useOrgParam, SubBadge, untilText } from './shared.jsx';
 
 export function OrgData() {
   const { can, refresh } = useAuth();
-  const q = useApi('/api/org');
+  const org = useOrgParam();
+  const q = useApi(org.ready ? `/api/org${org.q}` : null);
   const tz = useApi('/api/timezones');
-  const plan = useApi(can('org.plan') ? '/api/plan' : null);
+  const plan = useApi(org.ready && can('org.plan') ? `/api/plan${org.q}` : null);
   const [busy, setBusy] = useState(false);
 
   const save = async e => {
@@ -19,13 +20,14 @@ export function OrgData() {
     const form = e.currentTarget;
     if (!form.checkValidity()) { form.reportValidity(); return; }
     setBusy(true);
-    if (await attempt(api.put('/api/org', formData(form)), 'Datos de la organización guardados')) { q.reload(); refresh(); }
+    if (await attempt(api.put(`/api/org${org.q}`, formData(form)), 'Datos de la organización guardados')) { q.reload(); refresh(); }
     setBusy(false);
   };
 
   return <>
     <PageHeader title="Organización" subtitle="Datos legales y preferencias generales" />
-    <Async q={q}>{o => (
+    {org.picker}
+    {org.ready && <Async q={q}>{o => (
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
         <Card title="Datos de la organización" icon="building">
           <form onSubmit={save} noValidate key={o.id + o.legal_name + o.timezone}>
@@ -46,12 +48,11 @@ export function OrgData() {
           <Card title="Resumen" icon="list">
             <dl className="kv">
               <dt>Plan</dt><dd><Badge tone="ok">{o.plan_name}</Badge></dd>
-              <dt>Estado</dt><dd>{o.active ? <Badge tone="ok">Activa</Badge> : <Badge tone="danger">Inactiva</Badge>}</dd>
+              {plan.data && <><dt>Suscripción</dt><dd><SubBadge s={plan.data.subscription} /> <span className="muted small">{untilText(plan.data.subscription)}</span></dd></>}
             </dl>
             <div className="row" style={{ marginTop: 12 }}>
-              <Link className="btn btn-sm" to="/organization/branches">Sucursales</Link>
-              {can('org.tariff') && <Link className="btn btn-sm" to="/organization/tariff">Tarifario</Link>}
-              {can('org.plan') && <Link className="btn btn-sm" to="/organization/plan">Plan y consumo</Link>}
+              <Link className="btn btn-sm" to={`/organization/branches${org.q}`}>Sucursales</Link>
+              {can('org.tariff') && <Link className="btn btn-sm" to={`/organization/tariff${org.q}`}>Tarifario</Link>}
             </div>
           </Card>
           {plan.data && <Card title="Consumo del plan" icon="chart">
@@ -59,14 +60,15 @@ export function OrgData() {
           </Card>}
         </div>
       </div>
-    )}</Async>
+    )}</Async>}
   </>;
 }
 
 export function Branches() {
   const { can } = useAuth();
-  const q = useApi('/api/branches');
-  const plan = useApi(can('org.plan') ? '/api/plan' : null);
+  const org = useOrgParam();
+  const q = useApi(org.ready ? `/api/branches${org.q}` : null);
+  const plan = useApi(org.ready && can('org.plan') ? `/api/plan${org.q}` : null);
   const [edit, setEdit] = useState(null); // null cerrado · {} nueva · fila
   const confirm = useConfirm();
   const manage = can('org.manage');
@@ -79,7 +81,7 @@ export function Branches() {
     if (await attempt(api.patch(`/api/branches/${b.id}`, { active: !b.active }), b.active ? 'Sucursal desactivada' : 'Sucursal activada')) reload();
   };
   const submit = async d => {
-    const body = { ...d, is_main: !!d.is_main };
+    const body = { ...d, is_main: !!d.is_main, ...(org.id ? { org_id: org.id } : {}) };
     if (edit.id) await api.put(`/api/branches/${edit.id}`, body); else await api.post('/api/branches', body);
     toast(edit.id ? 'Sucursal actualizada' : 'Sucursal registrada');
     reload();
@@ -100,11 +102,12 @@ export function Branches() {
 
   return <>
     <PageHeader title="Sucursales" subtitle="Sedes de atención de la organización. Solo una puede ser casa matriz.">
-      {manage && <Button variant="primary" icon="plus" onClick={() => setEdit({})} disabled={atLimit} title={atLimit ? 'Límite de sucursales del plan alcanzado' : undefined}>Nueva sucursal</Button>}
+      {manage && org.ready && <Button variant="primary" icon="plus" onClick={() => setEdit({})} disabled={atLimit} title={atLimit ? 'Límite de sucursales del plan alcanzado' : undefined}>Nueva sucursal</Button>}
     </PageHeader>
+    {org.picker}
     {limit && <div className="card" style={{ marginBottom: 16, padding: '12px 16px' }}><UsageRow u={limit} /></div>}
     {atLimit && manage && <div style={{ marginBottom: 16 }}><Alert tone="warn">Alcanzó el límite de sucursales activas de su plan. Desactive una sucursal o solicite un cambio de plan.</Alert></div>}
-    <Async q={q}>{rows => <Table cols={cols} rows={rows} empty="No hay sucursales registradas" />}</Async>
+    {org.ready && <Async q={q}>{rows => <Table cols={cols} rows={rows} empty="No hay sucursales registradas" />}</Async>}
 
     <Modal open={!!edit} title={edit?.id ? 'Editar sucursal' : 'Nueva sucursal'} onClose={() => setEdit(null)} onSubmit={submit}>
       {edit && <div className="form-grid">

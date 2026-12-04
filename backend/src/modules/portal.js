@@ -1,14 +1,12 @@
-// Acceso a pacientes de otra organización (RF-24) y portal del paciente (RF-25).
+// Portal del paciente (RF-25): el paciente confirma o revoca el acceso de otros centros a sus datos.
 import { randomInt } from 'node:crypto';
-import { all, get, db, ts, DAY, isFresh } from '../db.js';
-import { guard, audit, fail, parse, z, zx } from '../core.js';
+import { all, db, ts, DAY, isFresh } from '../db.js';
+import { guard, audit, fail } from '../core.js';
 
 const PENDING_HOURS = 24;     // vigencia del código
 const ACTIVE_DAYS = 30;       // vigencia del acceso confirmado
 
 const newCode = () => String(randomInt(0, 1_000_000)).padStart(6, '0');
-// "María Quispe Mamani" → "M**** Q***** M*****"
-export const maskName = s => String(s || '').split(/\s+/).filter(Boolean).map(w => w[0] + '*'.repeat(Math.max(2, w.length - 1))).join(' ');
 // Estado efectivo: pendientes o activos vencidos se muestran como 'expired'
 // (la hora actual se pasa como primer parámetro de la consulta)
 const STATUS = `CASE WHEN a.status IN ('pending','active') AND a.expires_at <= ?::text THEN 'expired' ELSE a.status END`;
@@ -28,68 +26,12 @@ async function createRequest(user, patient_id, reason) {
 const expired = a => a.expires_at <= ts();
 const activate = id => db().patient_access.update({ where: { id }, data: { status: 'active', confirmed_at: ts(), expires_at: ts(ACTIVE_DAYS * DAY) } });
 
-const mineAsCenter = async req => {
-  const id = Math.trunc(req.params.id);
-  const a = id > 0 && id < 2 ** 31 ? await db().patient_access.findFirst({ where: { id, requesting_org_id: req.user.org_id } }) : null;
-  return a || fail(404, 'Solicitud no encontrada');
-};
-
 export default async function (app) {
   if (isFresh) {
     // Demo: Centro Médico Norte pidió acceso a la paciente 1 (Clínica San Gabriel)
-    const norte = await db().users.findUnique({ where: { username: 'norte' } });
+    const norte = await db().users.findUnique({ where: { username: 'marco.herrera' } });
     if (norte) await createRequest({ id: norte.id, org_id: 2 }, 1, 'Continuidad de atención: consulta en Santa Cruz');
   }
-
-  // ───────── Centro solicitante (patients.cross) ─────────
-  // Buscar el documento en OTRAS organizaciones: solo nombre enmascarado y organización
-  app.get('/api/access/lookup', { preHandler: guard('patients.cross') }, async req => {
-    const d = parse(z.object({ doc_type: z.string().trim().default('CI'), doc_number: zx.str() }), req.query);
-    const rows = await all(`SELECT p.id patient_id, p.first_name||' '||p.last_name name, o.trade_name org_name,
-        (SELECT ${STATUS} FROM patient_access a WHERE a.patient_id=p.id AND a.requesting_org_id=? ORDER BY a.id DESC LIMIT 1) last_status
-      FROM patients p JOIN organizations o ON o.id=p.org_id WHERE p.doc_type=? AND p.doc_number=? AND p.org_id<>?`,
-      ts(), req.user.org_id, d.doc_type, d.doc_number, req.user.org_id);
-    await audit(req, { area: 'accesos', action: 'buscar_otro_centro', detail: { doc_type: d.doc_type, encontrados: rows.length } });
-    return rows.map(r => ({ patient_id: r.patient_id, masked_name: maskName(r.name), org_name: r.org_name, last_status: r.last_status }));
-  });
-
-  app.get('/api/access', { preHandler: guard('patients.cross') }, async req => {
-    const rows = await all(`SELECT ${ACCESS_COLS} FROM ${ACCESS_FROM} WHERE a.requesting_org_id=? ORDER BY a.id DESC LIMIT 200`, ts(), req.user.org_id);
-    return rows.map(r => ({ ...r, patient_name: r.status === 'active' ? r.patient_name : maskName(r.patient_name) }));
-  });
-
-  app.post('/api/access', { preHandler: guard('patients.cross') }, async req => {
-    const d = parse(z.object({ patient_id: zx.id, reason: zx.str(3) }), req.body);
-    const p = await db().patients.findUnique({ where: { id: d.patient_id }, select: { id: true, org_id: true, phone: true } });
-    if (!p || p.org_id === req.user.org_id) fail(404, 'Paciente no encontrado en otro centro');
-    if (!p.phone) fail(400, 'El paciente no tiene teléfono registrado en su centro; pídale que confirme desde su portal');
-    if (await db().patient_access.findFirst({ where: { patient_id: p.id, requesting_org_id: req.user.org_id, status: 'active', expires_at: { gt: ts() } } }))
-      fail(409, 'Ya tiene un acceso vigente a este paciente');
-    const { id } = await createRequest(req.user, p.id, d.reason);
-    await audit(req, { area: 'accesos', action: 'solicitar', patient_id: p.id, detail: { access_id: id } });
-    return { id };
-  });
-
-  app.post('/api/access/:id/confirm', { preHandler: guard('patients.cross') }, async req => {
-    const { code } = parse(z.object({ code: z.string().trim().regex(/^\d{6}$/, 'código de 6 dígitos') }), req.body);
-    const a = await mineAsCenter(req);
-    if (a.status !== 'pending' || expired(a)) fail(409, 'La solicitud ya no está pendiente o venció');
-    if (a.code !== code) {
-      await audit(req, { area: 'accesos', action: 'confirmar_codigo', result: 'denied', patient_id: a.patient_id, detail: { access_id: a.id } });
-      fail(400, 'Código incorrecto');
-    }
-    await activate(a.id);
-    await audit(req, { area: 'accesos', action: 'confirmar_codigo', patient_id: a.patient_id, detail: { access_id: a.id } });
-    return { ok: true, patient_id: a.patient_id };
-  });
-
-  app.post('/api/access/:id/revoke', { preHandler: guard('patients.cross') }, async req => {
-    const a = await mineAsCenter(req);
-    if (!['pending', 'active'].includes(a.status)) fail(409, 'La solicitud ya no está vigente');
-    await db().patient_access.update({ where: { id: a.id }, data: { status: 'revoked', revoked_at: ts(), revoked_by: req.user.id } });
-    await audit(req, { area: 'accesos', action: 'revocar', patient_id: a.patient_id, detail: { access_id: a.id, por: 'centro' } });
-    return { ok: true };
-  });
 
   // ───────── Portal del paciente (portal.access) ─────────
   // Todas las fichas del paciente (mismo documento en cualquier organización)

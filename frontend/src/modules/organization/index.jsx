@@ -15,6 +15,6 @@ export const nav = [
   { group: 'Organización', label: 'Datos generales', path: '/organization', icon: 'building', perm: 'org.manage', order: 60 },
   { group: 'Organización', label: 'Sucursales', path: '/organization/branches', icon: 'home', perm: 'org.manage', order: 61 },
   { group: 'Organización', label: 'Tarifario', path: '/organization/tariff', icon: 'list', perm: 'org.tariff', order: 62, quick: true },
-  { group: 'Organización', label: 'Plan y consumo', path: '/organization/plan', icon: 'chart', perm: 'org.plan', order: 63 },
-  { group: 'Plataforma', label: 'Organizaciones', path: '/platform', icon: 'briefcase', perm: 'platform.orgs', order: 90 },
+  { group: 'Organización', label: 'Suscripción y consumo', path: '/organization/plan', icon: 'chart', perm: 'org.plan', order: 63, ownOrg: true },
+  { group: 'Plataforma', label: 'Organizaciones y planes', path: '/platform', icon: 'briefcase', perm: 'platform.orgs', order: 90 },
 ];

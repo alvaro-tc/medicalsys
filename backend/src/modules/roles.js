@@ -1,7 +1,7 @@
 // Seguridad: roles, matriz de permisos, comparación (RF-17..RF-20). Helpers de RF-17 exportados para users.js.
 // Jerarquía sin niveles: una persona gestiona solo los roles que sus propios roles pueden asignar (role_assignable),
 // nunca los suyos. Cada persona tiene un solo rol a la vez; la segregación se planifica en el rol (PERM_CONFLICTS, ver db.js).
-import { all, db, tx, permConflict } from '../db.js';
+import { all, db, tx, permConflict, PERMISSIONS, PERM_ORDER, ROLE_ORDER, ROLE_MODEL } from '../db.js';
 import { guard, audit, fail, parse, z, zx, today } from '../core.js';
 
 const AREA = 'seguridad';
@@ -19,7 +19,7 @@ export async function assignableIds(req) {
   return new Set(rows.map(r => r.assignable_role_id).filter(id => !own.includes(id)));
 }
 export async function assignableRoles(req) {
-  return db().roles.findMany({ where: { id: { in: [...await assignableIds(req)] } }, orderBy: { name: 'asc' } });
+  return inMatrixOrder(await db().roles.findMany({ where: { id: { in: [...await assignableIds(req)] } } }));
 }
 
 // Roles vigentes o programados de una persona que el operador NO gestiona
@@ -80,10 +80,16 @@ async function applyPerms(role, perms, valid) {
 const READ = ['users.read', 'roles.assign', 'roles.manage'];
 const xml = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-const permissionList = () => db().permissions.findMany({ orderBy: [{ area: 'asc' }, { code: 'asc' }] });
+// Orden de la "Matriz de Roles.xlsx": permisos y roles base según el catálogo de db.js; lo creado después va al final.
+const rank = (order, key) => { const i = order.indexOf(key); return i < 0 ? order.length : i; };
+const permissionList = async () => (await db().permissions.findMany()).map(p => ({ ...p, detail: PERMISSIONS[p.code]?.[2] ?? null }))
+  .sort((a, b) => rank(PERM_ORDER, a.code) - rank(PERM_ORDER, b.code) || a.area.localeCompare(b.area) || a.code.localeCompare(b.code));
+// Numeración y modelo de control de acceso como en la matriz (un rol creado desde la aplicación es RBAC)
+const inMatrixOrder = roles => roles.sort((a, b) => rank(ROLE_ORDER, a.code) - rank(ROLE_ORDER, b.code) || a.name.localeCompare(b.name))
+  .map((r, i) => ({ ...r, n: i + 1, model: ROLE_MODEL[r.code] ?? 'RBAC' }));
 async function matrix(req) {
   const ids = await assignableIds(req);
-  const roles = (await db().roles.findMany({ select: { id: true, code: true, name: true, global: true, system: true }, orderBy: { name: 'asc' } }))
+  const roles = inMatrixOrder(await db().roles.findMany({ select: { id: true, code: true, name: true, global: true, system: true } }))
     .map(r => ({ ...r, editable: ids.has(r.id) }));
   const permissions = await permissionList();
   const grants = {};
@@ -121,11 +127,11 @@ export default async function (app) {
 
   app.get('/api/roles', { preHandler: guard(READ) }, async req => {
     const org = req.user.global ? '' : `AND u.org_id=${Number(req.user.org_id)}`, ids = await assignableIds(req), d = today();
-    return (await all(`SELECT r.*, (SELECT COUNT(*) FROM role_permissions rp WHERE rp.role_id=r.id) perms,
+    return inMatrixOrder(await all(`SELECT r.*, (SELECT COUNT(*) FROM role_permissions rp WHERE rp.role_id=r.id) perms,
       (SELECT COUNT(DISTINCT ur.user_id) FROM user_roles ur JOIN users u ON u.id=ur.user_id
         WHERE ur.role_id=r.id AND ur.revoked_at IS NULL AND ur.valid_from<=? AND (ur.valid_to IS NULL OR ur.valid_to>=?) ${org}) users,
       (SELECT COUNT(*) FROM user_roles ur WHERE ur.role_id=r.id) uses
-      FROM roles r ORDER BY r.name`, d, d)).map(r => ({ ...r, editable: ids.has(r.id) }));
+      FROM roles r`, d, d)).map(r => ({ ...r, editable: ids.has(r.id) }));
   });
 
   app.get('/api/roles/assignable', { preHandler: guard(['roles.assign', 'users.manage']) }, async req => assignableRoles(req));
@@ -149,22 +155,28 @@ export default async function (app) {
     return { ok: true, changed: changes.length };
   });
 
-  // Excel: una fila por rol, una columna por permiso (agrupadas por área)
+  // Excel con la misma estructura que "Matriz de Roles.xlsx": título, módulos, permisos, roles numerados y modelo de acceso
   app.get('/api/roles/matrix.xls', { preHandler: guard(READ) }, async (req, reply) => {
     const { roles, permissions, grants } = await matrix(req);
-    const cell = (v, style, span) => `<Cell${style ? ` ss:StyleID="${style}"` : ''}${span > 1 ? ` ss:MergeAcross="${span - 1}"` : ''}><Data ss:Type="String">${xml(v)}</Data></Cell>`;
+    const cell = (v, style, span, type = 'String') => `<Cell${style ? ` ss:StyleID="${style}"` : ''}${span > 1 ? ` ss:MergeAcross="${span - 1}"` : ''}><Data ss:Type="${type}">${xml(v)}</Data></Cell>`;
     const areas = [];
     for (const p of permissions) { const last = areas.at(-1); if (last?.area === p.area) last.n++; else areas.push({ area: p.area, n: 1 }); }
     const rows = [
-      `<Row>${cell('', 'h')}${areas.map(a => cell(a.area, 'a', a.n)).join('')}</Row>`,
-      `<Row>${cell('Rol', 'h')}${permissions.map(p => cell(p.label, 'h')).join('')}</Row>`,
-      ...roles.map(r => `<Row>${cell(r.name, 'b')}${permissions.map(p => cell(grants[r.id].includes(p.code) ? 'X' : '', 'c')).join('')}</Row>`),
+      `<Row>${cell('', null)}${cell('MATRIZ DE ROLES - MEDICALSYS', 't', permissions.length + 2)}</Row>`,
+      `<Row>${cell('', null)}${cell('SISTEMA/RECURSO', 'g')}${areas.map(a => cell(a.area.toUpperCase(), 'g', a.n)).join('')}${cell('', null)}</Row>`,
+      `<Row ss:Height="190">${cell('', null)}${cell('ROLES', 'r')}${permissions.map(p => cell(p.label, 'v')).join('')}${cell('Control de acceso', 'v')}</Row>`,
+      ...roles.map(r => `<Row>${cell(r.n, 'n', 1, 'Number')}${cell(r.name, 'b')}${permissions.map(p => cell(grants[r.id].includes(p.code) ? 'x' : '', 'c')).join('')}${cell(r.model, 'c')}</Row>`),
     ];
+    const border = '<Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1"/></Borders>';
     const doc = `<?xml version="1.0" encoding="UTF-8"?>
 <?mso-application progid="Excel.Sheet"?>
 <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
-<Styles><Style ss:ID="h"><Font ss:Bold="1"/><Alignment ss:WrapText="1" ss:Vertical="Top"/><Interior ss:Color="#D3E9E0" ss:Pattern="Solid"/></Style><Style ss:ID="a"><Font ss:Bold="1"/><Alignment ss:Horizontal="Center"/><Interior ss:Color="#ECF0EE" ss:Pattern="Solid"/></Style><Style ss:ID="b"><Font ss:Bold="1"/></Style><Style ss:ID="c"><Alignment ss:Horizontal="Center"/></Style></Styles>
-<Worksheet ss:Name="Matriz de roles"><Table><Column ss:Width="170"/>${permissions.map(() => '<Column ss:Width="95"/>').join('')}
+<Styles><Style ss:ID="t"><Font ss:Bold="1" ss:Size="14"/><Alignment ss:Horizontal="Center"/></Style>
+<Style ss:ID="g"><Font ss:Bold="1"/><Alignment ss:Horizontal="Center"/><Interior ss:Color="#92D050" ss:Pattern="Solid"/>${border}</Style>
+<Style ss:ID="v"><Alignment ss:Rotate="90" ss:Vertical="Bottom" ss:Horizontal="Center"/><Interior ss:Color="#FFC000" ss:Pattern="Solid"/>${border}</Style>
+<Style ss:ID="r"><Font ss:Bold="1"/><Alignment ss:Horizontal="Center" ss:Vertical="Center"/>${border}</Style>
+<Style ss:ID="n"><Alignment ss:Horizontal="Right"/></Style><Style ss:ID="b">${border}</Style><Style ss:ID="c"><Alignment ss:Horizontal="Center"/>${border}</Style></Styles>
+<Worksheet ss:Name="Matriz de Roles"><Table><Column ss:Width="22"/><Column ss:Width="170"/>${permissions.map(p => `<Column ss:Width="${areas.find(a => a.area === p.area).n === 1 ? 80 : 26}"/>`).join('')}<Column ss:Width="40"/>
 ${rows.join('\n')}
 </Table></Worksheet></Workbook>`;
     await audit(req, { area: AREA, action: 'exportar_matriz' });

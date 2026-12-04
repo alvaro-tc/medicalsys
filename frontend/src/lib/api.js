@@ -1,4 +1,4 @@
-// Cliente HTTP. 401 → evento global 'session-expired'. Cada respuesta OK reinicia el temporizador de sesión.
+// Cliente HTTP. 401 → evento global 'session-expired'; 403 por plan inactivo → 'plan-inactive'. Cada respuesta OK reinicia el temporizador de sesión.
 async function request(method, url, body) {
   const r = await fetch(url, {
     method, credentials: 'same-origin',
@@ -7,6 +7,7 @@ async function request(method, url, body) {
   });
   if (r.status === 401 && !url.startsWith('/api/auth/login')) window.dispatchEvent(new Event('session-expired'));
   const data = r.headers.get('content-type')?.includes('json') ? await r.json() : await r.text();
+  if (r.status === 403 && /plan activo/.test(data?.error) && !url.startsWith('/api/auth/login')) window.dispatchEvent(new Event('plan-inactive'));
   if (!r.ok) { const e = new Error(data?.error || `Error ${r.status}`); e.status = r.status; throw e; }
   window.dispatchEvent(new Event('api-activity'));
   return data;

@@ -1,11 +1,11 @@
-// Pacientes (RF-21..24): búsqueda, registro, ficha y accesos entre centros.
+// Pacientes (RF-21..23): búsqueda, registro y ficha.
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../lib/auth.jsx';
 import { api, qs } from '../../lib/api.js';
 import { fmt } from '../../lib/format.js';
 import {
-  Alert, Async, Badge, Button, Card, Field, Modal, PageHeader, Select, Table, attempt, toast, useApi, useConfirm,
+  Alert, Async, Badge, Button, Card, Field, Modal, PageHeader, Select, Table, useApi,
 } from '../../components/ui.jsx';
 
 const DOC_TYPES = [['CI', 'Cédula de identidad'], ['PAS', 'Pasaporte'], ['CE', 'Carné de extranjero'], ['OTRO', 'Otro']];
@@ -90,7 +90,6 @@ function PatientList() {
 
   return <>
     <PageHeader title="Pacientes" subtitle="Busque por nombre, apellido o número de documento">
-      {can('patients.cross') && <Link className="btn" to="/patients/access">Accesos entre centros</Link>}
       {can('patients.write') && <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>Registrar paciente</Button>}
     </PageHeader>
     <form className="row" role="search" style={{ marginBottom: 16 }} onSubmit={e => { e.preventDefault(); go(text.trim()); }}>
@@ -208,100 +207,10 @@ function PatientDetail() {
   }}</Async>;
 }
 
-// ───────── Accesos entre centros (RF-24) ─────────
-function CodeModal({ access, onClose, onDone }) {
-  return <Modal open={!!access} title="Confirmar acceso con código" submitLabel="Confirmar" onClose={onClose}
-    onSubmit={async d => { await api.post(`/api/access/${access.id}/confirm`, d); onDone(access); }}>
-    <div className="stack">
-      <p style={{ margin: 0 }}>El paciente ve un código de 6 dígitos en su portal (Mis accesos). Pídale que se lo dicte.</p>
-      <Field label="Código" name="code" required inputMode="numeric" pattern="\d{6}" maxLength={6} autoComplete="one-time-code" autoFocus />
-    </div>
-  </Modal>;
-}
-
-function CrossAccess() {
-  const confirm = useConfirm();
-  const navigate = useNavigate();
-  const list = useApi('/api/access');
-  const [found, setFound] = useState(null);
-  const [requesting, setRequesting] = useState(null);
-  const [coding, setCoding] = useState(null);
-
-  const lookup = async e => {
-    e.preventDefault();
-    const f = e.currentTarget;
-    const r = await attempt(api.get('/api/access/lookup' + qs({ doc_type: f.doc_type.value, doc_number: f.doc_number.value.trim() })));
-    if (r) setFound(r);
-  };
-  const revoke = async a => {
-    if (!await confirm({ title: 'Revocar acceso', message: `Se dejará de ver la ficha de ${a.patient_name} (${a.patient_org}).`, danger: true, submitLabel: 'Revocar' })) return;
-    if (await attempt(api.post(`/api/access/${a.id}/revoke`), 'Acceso revocado')) list.reload();
-  };
-
-  return <>
-    <PageHeader title="Accesos entre centros" subtitle="Pacientes de otras organizaciones: el paciente autoriza desde su portal o dictando el código que ve allí">
-      <Link className="btn" to="/patients">Volver a pacientes</Link>
-    </PageHeader>
-    <div className="stack">
-      <Card title="Buscar paciente en otro centro" icon="search">
-        <form className="row" onSubmit={lookup} style={{ alignItems: 'flex-end' }}>
-          <label>Tipo de documento<Select name="doc_type" options={DOC_TYPES} defaultValue="CI" /></label>
-          <label style={{ flex: 1, minWidth: 180 }}>Número de documento<input name="doc_number" required /></label>
-          <Button type="submit" variant="primary" icon="search">Buscar</Button>
-        </form>
-        {found && <div style={{ marginTop: 12 }}>
-          <Table rows={found} rowKey={r => r.patient_id} empty="No se encontró el documento en otras organizaciones"
-            cols={[
-              { label: 'Paciente', key: 'masked_name', className: 'mono' },
-              { label: 'Centro', key: 'org_name' },
-              { label: 'Última solicitud', render: r => r.last_status ? <AccessBadge status={r.last_status} /> : '—' },
-              { label: '', className: 'actions', render: r => r.last_status === 'active'
-                ? <Button size="sm" onClick={() => navigate(`/patients/${r.patient_id}`)}>Ver ficha</Button>
-                : <Button size="sm" variant="primary" icon="key" onClick={() => setRequesting(r)}>Solicitar acceso</Button> },
-            ]} />
-        </div>}
-      </Card>
-      <Card title="Solicitudes de mi organización" icon="key">
-        <Async q={list}>{rows => <Table rows={rows} empty="Sin solicitudes"
-          onRow={r => r.status === 'active' ? `/patients/${r.patient_id}` : undefined}
-          cols={[
-            { label: 'Paciente', render: r => <>{r.patient_name}<div className="muted small">{r.doc_type} {r.doc_number}</div></> },
-            { label: 'Centro del paciente', key: 'patient_org' },
-            { label: 'Motivo', render: r => r.reason || '—' },
-            { label: 'Solicitado', render: r => <>{fmt.dt(r.created_at)}<div className="muted small">{r.requested_by_name}</div></> },
-            { label: 'Estado', render: r => <AccessBadge status={r.status} /> },
-            { label: 'Vence', render: r => ['pending', 'active'].includes(r.status) ? fmt.dt(r.expires_at) : '—' },
-            { label: '', className: 'actions', render: r => <div className="row" style={{ justifyContent: 'flex-end' }}>
-              {r.status === 'pending' && <Button size="sm" variant="primary" onClick={() => setCoding(r)}>Ingresar código</Button>}
-              {['pending', 'active'].includes(r.status) && <Button size="sm" variant="danger" onClick={() => revoke(r)}>Revocar</Button>}
-            </div> },
-          ]} />}</Async>
-      </Card>
-    </div>
-
-    <Modal open={!!requesting} title="Solicitar acceso" submitLabel="Solicitar acceso" onClose={() => setRequesting(null)}
-      onSubmit={async d => {
-        const r = await api.post('/api/access', { patient_id: requesting.patient_id, reason: d.reason });
-        setFound(f => f?.map(x => x.patient_id === requesting.patient_id ? { ...x, last_status: 'pending' } : x));
-        list.reload();
-        setCoding({ id: r.id });
-      }}>
-      <div className="stack">
-        <p style={{ margin: 0 }}>Paciente <b className="mono">{requesting?.masked_name}</b> de {requesting?.org_name}. El paciente verá la solicitud y su código en su portal; puede autorizar allí o dictarle el código.</p>
-        <Field label="Motivo de la solicitud"><textarea name="reason" required minLength={3} placeholder="Ej.: continuidad de atención" /></Field>
-      </div>
-    </Modal>
-    <CodeModal access={coding} onClose={() => setCoding(null)}
-      onDone={() => { list.reload(); toast('Acceso confirmado por 30 días'); }} />
-  </>;
-}
-
 export const routes = [
   { path: '/patients', element: <PatientList />, perm: 'patients.read' },
-  { path: '/patients/access', element: <CrossAccess />, perm: 'patients.cross' },
   { path: '/patients/:id', element: <PatientDetail />, perm: 'patients.read' },
 ];
 export const nav = [
   { group: 'Clínica', label: 'Pacientes', path: '/patients', icon: 'users', perm: 'patients.read', order: 20, quick: true },
-  { group: 'Clínica', label: 'Accesos entre centros', path: '/patients/access', icon: 'key', perm: 'patients.cross', order: 21 },
 ];

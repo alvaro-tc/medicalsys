@@ -5,7 +5,7 @@ import { readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, get, db, tx, ts, DAY, checkPassword, hashPassword, PW_RULE, PW_MSG } from './db.js';
-import { can, audit, fail, createSession, sessionUser, loadUser, parse, z, SESSION_MS } from './core.js';
+import { can, audit, fail, createSession, sessionUser, loadUser, parse, z, SESSION_MS, PLAN_MSG, newTotpSecret, checkTotp, otpauthUri } from './core.js';
 
 export async function buildApp(opts = {}) {
   const app = Fastify({ logger: opts.logger ?? { level: 'warn' }, trustProxy: true });
@@ -21,11 +21,15 @@ export async function buildApp(opts = {}) {
   //     las rutas de PW_ONLY (cambiar contraseña, ver su perfil y cerrar sesión). Todo lo demás responde 403.
   //   - Un rol nuevo nace sin permisos (ver roles.js): solo recibe los que se le asignen expresamente.
   const PW_ONLY = new Set(['/api/auth/password', '/api/me', '/api/auth/logout']);
+  // Suscripción cancelada o vencida: solo se ve el aviso (me) y se cierra sesión; el admin. de la organización ve además su plan.
+  const PLAN_OFF = new Set(['/api/me', '/api/me/ping', '/api/auth/logout']);
   app.addHook('preHandler', async req => {
     if (!req.url.startsWith('/api/') || req.routeOptions.config?.public) return;
     req.user = await sessionUser(req.cookies.sid);
     if (!req.user) fail(401, 'Sesión expirada');
-    if (req.user.must_change_pw && !PW_ONLY.has(req.routeOptions.url)) fail(403, 'Debe cambiar su contraseña');   // RF-02
+    const url = req.routeOptions.url;
+    if (!req.user.plan_active && !PLAN_OFF.has(url) && !(url === '/api/plan' && can(req.user, 'org.plan'))) fail(403, PLAN_MSG);
+    if (req.user.must_change_pw && !PW_ONLY.has(url)) fail(403, 'Debe cambiar su contraseña');   // RF-02
   });
 
   // ───────── Cabeceras de seguridad ─────────
@@ -80,30 +84,45 @@ export async function buildApp(opts = {}) {
   // [OWASP A02] Cookie de sesión HttpOnly, SameSite=Strict y Secure en producción.
   const cookieOpts = { httpOnly: true, sameSite: 'strict', path: '/', secure: process.env.NODE_ENV === 'production' };
 
+  // [OWASP A07] Doble factor obligatorio. Paso 1: correo + contraseña → { mfa: 'setup' | 'required' } (sin sesión).
+  // Paso 2: los mismos datos + el código de 6 dígitos de la aplicación autenticadora → sesión.
+  // La primera vez ('setup') se entrega el secreto para escanearlo como QR; al confirmar el primer código queda activado.
   app.post('/api/auth/login', { config: { public: true } }, async (req, reply) => {
     // El acceso es por correo electrónico
-    const { email, password } = parse(z.object({ email: z.string({ error: 'ingrese su correo electrónico' }).trim().toLowerCase().email('correo inválido'), password: z.string({ error: 'ingrese su contraseña' }).min(1) }), req.body);
-    const u = await get(`SELECT u.id,u.username,u.org_id,u.password_hash,u.failed_attempts,u.locked,u.active * o.active active,
-      COALESCE(u.password_changed_at, u.created_at) < ? expired
-      FROM users u JOIN organizations o ON o.id=u.org_id WHERE u.email=?`, ts(-PW_MAX_DAYS * DAY), email);
+    const { email, password, code } = parse(z.object({ email: z.string({ error: 'ingrese su correo electrónico' }).trim().toLowerCase().email('correo inválido'),
+      password: z.string({ error: 'ingrese su contraseña' }).min(1), code: z.string().trim().regex(/^\d{6}$/, 'el código tiene 6 dígitos').optional() }), req.body);
+    const u = await get(`SELECT u.id,u.username,u.email,u.org_id,u.password_hash,u.failed_attempts,u.locked,u.active,u.totp_secret,u.totp_enabled,
+      COALESCE(u.password_changed_at, u.created_at) < ? expired FROM users u WHERE u.email=?`, ts(-PW_MAX_DAYS * DAY), email);
     const username = u?.username ?? email;
-    const deny = async (msg, detail) => { await audit(req, { area: 'auth', action: 'login', result: 'denied', username, org_id: u?.org_id, detail }); fail(401, msg); };
-    // Mismo mensaje para correo inexistente o contraseña incorrecta: no revela cuál falló.
-    if (!u || !u.active) await deny('Correo o contraseña incorrectos', 'correo inexistente o cuenta inactiva');
-    if (u.locked) await deny('Cuenta bloqueada. Contacte al administrador.', 'cuenta bloqueada');
-    if (!checkPassword(password, u.password_hash)) {
+    const deny = async (msg, detail, status = 401) => { await audit(req, { area: 'auth', action: 'login', result: 'denied', username, org_id: u?.org_id, detail }); fail(status, msg); };
+    // Contraseña o código incorrectos cuentan igual: al tercer fallo seguido la cuenta se bloquea.
+    const failed = async (msg, what) => {
       const n = u.failed_attempts + 1;
       await db().users.update({ where: { id: u.id }, data: { failed_attempts: n, locked: n >= MAX_FAILED ? 1 : 0 } });
       if (n >= MAX_FAILED) await audit(req, { area: 'auth', action: 'bloqueo', result: 'denied', severity: 'critical', username, org_id: u.org_id, detail: `${n} intentos fallidos` });
-      await deny(n >= MAX_FAILED ? 'Cuenta bloqueada por intentos fallidos' : 'Correo o contraseña incorrectos', `intento ${n}`);
-    }
-    await db().users.update({ where: { id: u.id }, data: { failed_attempts: 0 } });
+      await deny(n >= MAX_FAILED ? 'Cuenta bloqueada por intentos fallidos' : msg, `${what} ${n}`);
+    };
+    // Mismo mensaje para correo inexistente o contraseña incorrecta: no revela cuál falló.
+    if (!u || !u.active) await deny('Correo o contraseña incorrectos', 'correo inexistente o cuenta inactiva');
+    if (u.locked) await deny('Cuenta bloqueada. Contacte al administrador.', 'cuenta bloqueada');
+    if (!checkPassword(password, u.password_hash)) await failed('Correo o contraseña incorrectos', 'intento');
+
+    let secret = u.totp_secret;
+    if (!secret) { secret = newTotpSecret(); await db().users.update({ where: { id: u.id }, data: { totp_secret: secret } }); }
+    if (!code) return u.totp_enabled ? { mfa: 'required' } : { mfa: 'setup', secret, otpauth: otpauthUri(secret, u.email) };
+    if (!checkTotp(secret, code)) await failed('Código de verificación incorrecto', 'código OTP incorrecto, intento');
+    await db().users.update({ where: { id: u.id }, data: { failed_attempts: 0, totp_enabled: 1 } });
+    if (!u.totp_enabled) await audit(req, { area: 'auth', action: 'mfa_activado', severity: 'warning', username, org_id: u.org_id });
+
+    // Suscripción de la organización: sin plan activo solo entra su administrador (para ver el estado de la suscripción)
+    req.user = await loadUser(u.id);
+    if (!req.user.plan_active && !can(req.user, 'org.plan')) { req.user = null; await deny(PLAN_MSG, 'organización sin plan activo', 403); }
     if (u.expired) {
       await db().users.update({ where: { id: u.id }, data: { must_change_pw: 1 } });
       await audit(req, { area: 'auth', action: 'contraseña_vencida', severity: 'warning', username, org_id: u.org_id, detail: `más de ${PW_MAX_DAYS} días` });
+      req.user.must_change_pw = 1;
     }
     reply.setCookie('sid', await createSession(u.id), { ...cookieOpts, maxAge: SESSION_MS / 1000 });
-    req.user = await loadUser(u.id);
     await audit(req, { area: 'auth', action: 'login' });
     return { ok: true, must_change_pw: !!req.user.must_change_pw };
   });

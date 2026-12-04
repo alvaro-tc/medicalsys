@@ -381,7 +381,7 @@ if (isFresh) await tx(async () => {
     [d1, '09:00', 2, 3, 2, 'cancelada', null, 'Paciente de viaje'],
     [d1, '14:30', 1, 1, 2, 'agendada', 4],
   ];
-  const dur = { 1: 20, 2: 30 }, reception = (await q.users.findUnique({ where: { username: 'recepcion' } })).id;
+  const dur = { 1: 20, 2: 30 }, reception = (await q.users.findUnique({ where: { username: 'juan.claros' } })).id;
   for (const [i, [d, t, prof, pat, sv, st, res, reason]] of rows.entries()) {
     const start = `${d} ${t}`, h = { ts: localNow(), user_id: reception };
     await q.appointments.create({ data: { org_id: 1, patient_id: pat, branch_id: 1, professional_id: prof, service_id: sv, resource_id: res, start_at: start,

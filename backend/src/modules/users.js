@@ -67,9 +67,9 @@ export default async function (app) {
     if (status === 'active') where.push('u.active=1 AND u.locked=0');
     if (status === 'locked') where.push('u.locked=1 AND u.active=1');
     if (status === 'inactive') where.push('u.active=0');
-    const rows = await all(`SELECT u.id,u.code,u.org_id,o.trade_name org_name,u.username,u.full_name,u.email,u.doc_number,u.phone,u.active,u.locked,u.must_change_pw,u.patient_id,u.created_at,
+    const rows = await all(`SELECT u.id,u.code,u.org_id,COALESCE(o.trade_name, 'Plataforma') org_name,u.username,u.full_name,u.email,u.doc_number,u.phone,u.active,u.locked,u.must_change_pw,u.patient_id,u.created_at,
       (SELECT string_agg(r.name, ', ') FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND ${LIVE()} AND ur.valid_from<=?) roles
-      FROM users u JOIN organizations o ON o.id=u.org_id WHERE ${where.join(' AND ')} ORDER BY u.active DESC, u.full_name LIMIT 500`, today(), ...p);
+      FROM users u LEFT JOIN organizations o ON o.id=u.org_id WHERE ${where.join(' AND ')} ORDER BY u.active DESC, u.full_name LIMIT 500`, today(), ...p);
     const ids = await assignableIds(req);
     for (const r of rows) r.manageable = await canManageUser(req, r.id, ids);
     return rows;
@@ -77,8 +77,8 @@ export default async function (app) {
 
   app.get('/api/users/:id', { preHandler: guard('users.read') }, async req => {
     const t = await loadTarget(req, req.params.id);
-    const u = await get(`SELECT u.id,u.code,u.org_id,o.trade_name org_name,u.username,u.full_name,u.email,u.doc_number,u.phone,u.active,u.locked,u.failed_attempts,u.password_changed_at,
-      u.must_change_pw,u.patient_id,u.created_at FROM users u JOIN organizations o ON o.id=u.org_id WHERE u.id=?`, t.id);
+    const u = await get(`SELECT u.id,u.code,u.org_id,COALESCE(o.trade_name, 'Plataforma') org_name,u.username,u.full_name,u.email,u.doc_number,u.phone,u.active,u.locked,u.failed_attempts,u.password_changed_at,
+      u.must_change_pw,u.patient_id,u.created_at FROM users u LEFT JOIN organizations o ON o.id=u.org_id WHERE u.id=?`, t.id);
     u.roles = await rolesOf(u.id);                                   // historial
     u.role = u.roles.find(r => r.status !== 'vencido') ?? null;      // una persona, un rol a la vez
     u.self = u.id === req.user.id;
@@ -97,6 +97,7 @@ export default async function (app) {
       role: AssignBody,
     }), req.body);
     const orgId = req.user.global && d.org_id ? d.org_id : req.user.org_id;
+    if (!orgId) fail(400, 'Seleccione la organización de la cuenta');
     const role = await assertAssignRole(req, { id: null }, d.role.role_id, 'alta_usuario');
     await assertPlanLimit(orgId);
     // [Principio: Seguridad por defecto] Cuenta nueva con contraseña temporal aleatoria y cambio obligatorio (must_change_pw).
@@ -187,7 +188,7 @@ export default async function (app) {
     await verifyIdentity(req, t, verification, 'reiniciar_acceso');
     const pw = tempPassword();
     await db().users.update({ where: { id: t.id }, data: { password_hash: hashPassword(pw), must_change_pw: 1, locked: 0, failed_attempts: 0,
-      password_changed_at: ts(), sessions: { deleteMany: {} } } });
+      password_changed_at: ts(), totp_secret: null, totp_enabled: 0, sessions: { deleteMany: {} } } });   // también vuelve a enrolar el doble factor (p. ej. teléfono perdido)
     await audit(req, { area: AREA, action: 'reiniciar_acceso', severity: 'critical', detail: { user_id: t.id, username: t.username } });
     return { ok: true, temp_password: pw };
   });

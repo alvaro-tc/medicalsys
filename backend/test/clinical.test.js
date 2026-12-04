@@ -1,17 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 const { buildApp } = await import('../src/app.js');
+const { login: loginAs, loginRaw } = await import('./helpers.js');
 const app = await buildApp({ logger: false });
 
-async function login(username, password = 'Medical2026!') {
-  const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: `${username}@medicalsys.bo`, password } });
-  assert.equal(r.statusCode, 200, r.body);
-  const sid = r.cookies.find(c => c.name === 'sid').value;
-  return (method, url, payload) => app.inject({ method, url, payload, cookies: { sid } });
-}
+const login = (who, password) => loginAs(app, who, password);
 
 test('encuentro: dx principal único, firma bloquea edición, addendum solo tras firma', async () => {
-  const doc = await login('medico');
+  const doc = await login('franco.parra');
   const r = await doc('POST', '/api/encounters', { patient_id: 3, reason: 'Control', note: 'Nota inicial' });
   assert.equal(r.statusCode, 200, r.body);
   const id = r.json().id;
@@ -25,7 +21,7 @@ test('encuentro: dx principal único, firma bloquea edición, addendum solo tras
   assert.equal((await doc('POST', `/api/encounters/${id}/addendums`, { text: 'antes de firmar' })).statusCode, 409);
 
   // solo el autor firma
-  const other = await login('medica2');
+  const other = await login('silvia.ramos');
   assert.equal((await other('POST', `/api/encounters/${id}/sign`)).statusCode, 403);
   assert.equal((await doc('POST', `/api/encounters/${id}/sign`)).statusCode, 200);
 
@@ -36,7 +32,7 @@ test('encuentro: dx principal único, firma bloquea edición, addendum solo tras
   assert.equal((await doc('POST', `/api/encounters/${id}/addendums`, { text: 'Resultado revisado' })).statusCode, 200);
 
   // pasante (phi 2) puede leer
-  const intern = await login('pasante');
+  const intern = await login('diego.cespedes');
   const view = await intern('GET', `/api/encounters/${id}`);
   assert.equal(view.statusCode, 200, view.body);
   assert.equal(view.json().addendums.length, 1);
@@ -44,16 +40,16 @@ test('encuentro: dx principal único, firma bloquea edición, addendum solo tras
 
 test('sin permiso clinical.write no abre encuentros', async () => {
   // el pasante no tiene clinical.write → 403; un admin tampoco
-  const intern = await login('pasante');
+  const intern = await login('diego.cespedes');
   assert.equal((await intern('POST', '/api/encounters', { patient_id: 1, reason: 'x' })).statusCode, 403);
 });
 
 test('orden de estudio: solo avanza en orden', async () => {
-  const doc = await login('medico');
+  const doc = await login('franco.parra');
   const r = await doc('POST', '/api/studies', { patient_id: 1, study: 'Hemograma completo', priority: 'urgente' });
   assert.equal(r.statusCode, 200, r.body);
   const id = r.json().id;
-  const lab = await login('laboratorio');
+  const lab = await login('hugo.rivera');
   assert.equal((await lab('POST', `/api/studies/${id}/advance`, { status: 'en_proceso' })).statusCode, 400);
   for (const s of ['agendada', 'muestra_tomada', 'en_proceso']) assert.equal((await lab('POST', `/api/studies/${id}/advance`, { status: s })).statusCode, 200);
   assert.equal((await lab('POST', `/api/studies/${id}/advance`, { status: 'informada' })).statusCode, 400); // sin resultado
@@ -64,11 +60,11 @@ test('orden de estudio: solo avanza en orden', async () => {
 });
 
 test('expediente con datos demo y profesionales', async () => {
-  const doc = await login('medico');
+  const doc = await login('franco.parra');
   const rec = (await doc('GET', '/api/records/1')).json();
   assert.ok(rec.allergies.some(a => a.substance === 'Penicilina' && a.severity === 'severa'));
   assert.ok(rec.encounters.some(e => e.status === 'firmado'));
-  const norte = await login('norteadmin');
+  const norte = await login('elsa.montano');
   assert.equal((await norte('GET', '/api/professionals/1')).statusCode, 404);
   const list = (await doc('GET', '/api/professionals?active=1')).json();
   assert.ok(list.length >= 4 && list[0].specialties !== undefined);

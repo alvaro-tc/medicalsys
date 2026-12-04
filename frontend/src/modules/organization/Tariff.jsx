@@ -5,6 +5,7 @@ import { api, qs } from '../../lib/api.js';
 import { fmt } from '../../lib/format.js';
 import { useAuth } from '../../lib/auth.jsx';
 import { useApi, Async, Table, Modal, Field, Check, Select, Badge, Button, PageHeader, attempt, toast } from '../../components/ui.jsx';
+import { useOrgParam } from './shared.jsx';
 
 const TYPES = [['consulta', 'Consulta'], ['procedimiento', 'Procedimiento'], ['estudio', 'Estudio'], ['otro', 'Otro']];
 const typeLabel = Object.fromEntries(TYPES);
@@ -23,7 +24,8 @@ export function Tariff() {
   }, [text]); // eslint-disable-line
   const setParam = (k, v) => setParams(p => { const n = new URLSearchParams(p); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true });
 
-  const list = useApi(`/api/services${qs({ q, type, active })}`);
+  const org = useOrgParam();
+  const list = useApi(org.ready ? `/api/services${qs({ q, type, active, org_id: org.id })}` : null);
   const specs = useApi('/api/specialties');
   const [edit, setEdit] = useState(null);
   const manage = can('org.tariff');
@@ -32,7 +34,7 @@ export function Tariff() {
     if (await attempt(api.patch(`/api/services/${s.id}`, { active: !s.active }), s.active ? 'Prestación marcada como no vigente' : 'Prestación vigente')) list.reload();
   };
   const submit = async d => {
-    if (edit.id) await api.put(`/api/services/${edit.id}`, d); else await api.post('/api/services', d);
+    if (edit.id) await api.put(`/api/services/${edit.id}`, d); else await api.post('/api/services', { ...d, ...(org.id ? { org_id: org.id } : {}) });
     toast(edit.id ? 'Prestación actualizada' : 'Prestación registrada');
     list.reload();
   };
@@ -56,8 +58,9 @@ export function Tariff() {
 
   return <>
     <PageHeader title="Tarifario" subtitle="Prestaciones, duración y precios en bolivianos">
-      {manage && <Button variant="primary" icon="plus" onClick={() => setEdit({})}>Nueva prestación</Button>}
+      {manage && org.ready && <Button variant="primary" icon="plus" onClick={() => setEdit({})}>Nueva prestación</Button>}
     </PageHeader>
+    {org.picker}
     <form className="row" role="search" style={{ marginBottom: 12, alignItems: 'flex-end' }} onSubmit={e => { e.preventDefault(); setParam('q', text.trim()); }}>
       <Field label="Buscar">
         <input type="search" value={text} onChange={e => setText(e.target.value)} placeholder="Código, nombre o especialidad" style={{ minWidth: 260 }} />
@@ -68,11 +71,11 @@ export function Tariff() {
       <Field label="Vigencia">
         <Select value={active} onChange={e => setParam('active', e.target.value)} placeholder="Todas" options={[['1', 'Vigentes'], ['0', 'No vigentes']]} />
       </Field>
-      {(q || type || active) && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>Limpiar filtros</Button>}
+      {(q || type || active) && <Button variant="ghost" onClick={() => { setText(''); setParams(org.q, { replace: true }); }}>Limpiar filtros</Button>}
       <span style={{ flex: 1 }} />
       {list.data && <span className="muted small" aria-live="polite">{list.data.length} prestaciones</span>}
     </form>
-    <Async q={list}>{rows => <Table cols={cols} rows={rows} empty={q ? `Sin resultados para "${q}"` : 'No hay prestaciones registradas'} />}</Async>
+    {org.ready && <Async q={list}>{rows => <Table cols={cols} rows={rows} empty={q ? `Sin resultados para "${q}"` : 'No hay prestaciones registradas'} />}</Async>}
 
     <Modal open={!!edit} wide title={edit?.id ? `Editar prestación ${edit.code}` : 'Nueva prestación'} onClose={() => setEdit(null)} onSubmit={submit}>
       {edit && <div className="form-grid">

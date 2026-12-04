@@ -24,7 +24,9 @@ function RolesList() {
   return <>
     <PageHeader title="Roles" subtitle="Permisos y asignaciones vigentes"><SecNav /></PageHeader>
     <Async q={q}>{rows => <Table rows={rows} onRow={r => `/roles/${r.id}`} cols={[
+      { label: 'N.º', key: 'n', className: 'mono' },
       { label: 'Rol', render: r => <><b>{r.name}</b><div className="muted small">{r.code}</div></> },
+      { label: 'Control de acceso', render: r => <Badge>{r.model}</Badge> },
       { label: 'Permisos', key: 'perms', className: 'mono' },
       { label: 'Personas vigentes', key: 'users', className: 'mono' },
       { label: 'Tipo', render: r => r.system ? <Badge>Sistema</Badge> : <Badge tone="ok">Personalizado</Badge> },
@@ -99,7 +101,7 @@ function RoleDetail() {
         <p className="muted small">Marca a qué módulos y funciones accede este rol. Algunas combinaciones no se permiten (por ejemplo, administrar accesos junto con auditoría o historia clínica).</p>
         <div className="grid grid-3" style={{ gap: 14 }}>{Object.entries(grouped).map(([area, ps]) => <fieldset key={area} style={{ margin: 0 }}>
           <legend>{area}</legend>
-          <div className="stack" style={{ gap: 4 }}>{ps.map(p => <Check key={p.code} name="permissions[]" value={p.code} label={p.label} defaultChecked={r.permissions.includes(p.code)} />)}</div>
+          <div className="stack" style={{ gap: 4 }}>{ps.map(p => <Check key={p.code} name="permissions[]" value={p.code} label={<span title={p.code}>{p.label} <span className="muted small">· {p.detail}</span></span>} defaultChecked={r.permissions.includes(p.code)} />)}</div>
         </fieldset>)}</div>
       </Card>}
       <Card title="Roles que puede asignar" icon="users">
@@ -174,7 +176,7 @@ function Matrix() {
   const discard = () => setGrants(Object.fromEntries(Object.entries(q.data.grants).map(([k, v]) => [k, new Set(v)])));
 
   return <>
-    <PageHeader title="Matriz de roles" subtitle="Cada fila es un rol; cada columna, un permiso agrupado por módulo">
+    <PageHeader title="Matriz de roles" subtitle="Roles numerados y permisos agrupados por sistema/recurso, como en la matriz de roles">
       <Link className="btn" to="/roles">Roles</Link>
       <Button icon="download" onClick={() => download('/api/roles/matrix.xls')}>Descargar Excel</Button>
       {manage && <Button variant="primary" icon="check" disabled={!dirty} loading={saving} onClick={save}>Guardar cambios</Button>}
@@ -197,16 +199,17 @@ function MatrixTable({ data, grants, changed, manage, toggle }) {
   return <div className="table-wrap" style={{ maxHeight: '72vh' }}><table>
     <thead>
       <tr style={{ height: HEAD1 }}>
-        <th rowSpan={2} style={{ ...STICK, zIndex: 4, minWidth: 200, verticalAlign: 'bottom' }}>Rol</th>
+        <th rowSpan={2} style={{ ...STICK, zIndex: 4, minWidth: 220, verticalAlign: 'bottom' }}>Roles</th>
         {areas.map(([area, ps]) => <th key={area} colSpan={ps.length} style={{ ...edge, textAlign: 'center', height: HEAD1 }}>{area}</th>)}
+        <th rowSpan={2} style={{ ...edge, verticalAlign: 'bottom', textAlign: 'center' }}>Control de acceso</th>
       </tr>
-      <tr>{areas.flatMap(([, ps]) => ps.map((p, i) => <th key={p.code} title={p.code}
+      <tr>{areas.flatMap(([, ps]) => ps.map((p, i) => <th key={p.code} title={`${p.detail ?? p.label} (${p.code})`}
         style={{ top: HEAD1, minWidth: 96, maxWidth: 120, whiteSpace: 'normal', textTransform: 'none', letterSpacing: 0, fontWeight: 600, fontSize: '.74rem', lineHeight: 1.25, verticalAlign: 'bottom', textAlign: 'center', ...(i === 0 ? edge : null) }}>
         {p.label}</th>))}</tr>
     </thead>
     <tbody>{data.roles.map(r => <tr key={r.id}>
       <th scope="row" style={{ ...STICK, top: 'auto', textTransform: 'none', letterSpacing: 0, fontSize: '.9rem', background: 'var(--card)' }}>
-        <Link to={`/roles/${r.id}`}>{r.name}</Link>
+        <span className="muted mono" style={{ marginRight: 6 }}>{r.n}</span><Link to={`/roles/${r.id}`}>{r.name}</Link>
         <div className="row" style={{ gap: 4, marginTop: 2 }}>
           {changed.includes(r.id) && <Badge tone="warn">editado</Badge>}
         </div>
@@ -217,6 +220,7 @@ function MatrixTable({ data, grants, changed, manage, toggle }) {
           <input type="checkbox" checked={on} disabled={!manage || !r.editable} onChange={() => toggle(r.id, p.code)} aria-label={`${r.name}: ${p.label}`} />
         </td>;
       }))}
+      <td style={{ ...edge, textAlign: 'center' }}><Badge>{r.model}</Badge></td>
     </tr>)}</tbody>
   </table></div>;
 }
@@ -249,7 +253,7 @@ function Compare() {
           <tbody>{Object.entries(byArea(rows)).map(([area, ps]) => [
             <tr key={area}><td colSpan={d.roles.length + 1} style={{ background: 'var(--muted-soft)', fontWeight: 700 }}>{area}</td></tr>,
             ...ps.map(p => <tr key={p.code} style={p.diff ? { background: 'var(--warning-soft)' } : undefined}>
-              <td>{p.label}{p.diff && <> <Badge tone="warn">diferencia</Badge></>}<div className="muted small">{p.code}</div></td>
+              <td>{p.label}{p.diff && <> <Badge tone="warn">diferencia</Badge></>}<div className="muted small">{p.detail}</div></td>
               {p.grants.map((g, i) => <td key={i} style={{ textAlign: 'center' }}>{g ? <Badge tone="ok">Sí</Badge> : <span className="muted">—</span>}</td>)}
             </tr>),
           ])}</tbody>

@@ -1,26 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 const { buildApp } = await import('../src/app.js');
+const { login: loginAs, loginRaw } = await import('./helpers.js');
 const app = await buildApp({ logger: false });
 
-async function login(username, password = 'Medical2026!') {
-  const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: `${username}@medicalsys.bo`, password } });
-  assert.equal(r.statusCode, 200, r.body);
-  const sid = r.cookies.find(c => c.name === 'sid').value;
-  return (method, url, payload) => app.inject({ method, url, payload, cookies: { sid } });
-}
+const login = (who, password) => loginAs(app, who, password);
 
 test('login, me y permisos', async () => {
-  const bad = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'admin@medicalsys.bo', password: 'x' } });
+  const bad = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'jose.yujra@medicalsys.bo', password: 'x' } });
   assert.equal(bad.statusCode, 401);
-  const a = await login('admin');
+  const a = await login('jose.yujra');
   const me = (await a('GET', '/api/me')).json();
-  assert.ok(me.perms.includes('org.manage'));
+  assert.ok(me.perms.includes('org.plan') && !me.perms.includes('org.manage'));
   assert.equal((await app.inject({ url: '/api/me' })).statusCode, 401);
 });
 
 test('contraseña temporal obliga a cambiarla', async () => {
-  const n = await login('nuevo');
+  const n = await login('lucas.molina');
   assert.equal((await n('GET', '/api/search?q=ma')).statusCode, 403);
   assert.equal((await n('POST', '/api/auth/password', { current: 'Medical2026!', password: 'Nueva#Clave1234' })).statusCode, 200);
   assert.equal((await n('GET', '/api/search?q=ma')).statusCode, 200);

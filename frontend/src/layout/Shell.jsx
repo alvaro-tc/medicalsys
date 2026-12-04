@@ -14,8 +14,9 @@ const SESSION_MS = 30 * 60 * 1000, WARN_MS = 2 * 60 * 1000;
 // sin permiso, ve "Sin permiso" con una explicación clara. Los errores del servidor también están en español y dicen
 // la causa (p. ej. qué permisos no se pueden combinar), sin exponer detalles internos.
 export function useVisibleNav() {
-  const { can } = useAuth();
-  return navItems.filter(n => !n.perm || can(n.perm));
+  const { can, me } = useAuth();
+  // ownOrg: opción de la organización propia; el personal de plataforma no pertenece a ninguna
+  return navItems.filter(n => (!n.perm || can(n.perm)) && (!n.ownOrg || me.org_id));
 }
 
 export default function Shell() {
