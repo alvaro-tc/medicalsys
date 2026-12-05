@@ -35,12 +35,12 @@ test('permisos 403', async () => {
   assert.equal((await a('GET', '/api/plan')).statusCode, 200);   // ve su suscripción
 });
 
-test('tarifario: alta, búsqueda y código duplicado', async () => {
-  const a = await login('alvaro.torrez');
-  const s = { org_id: 1, code: 'eco-01', name: 'Ecografía abdominal', type: 'estudio', specialty: 'Medicina general', duration_min: 30, price_bob: 280, requires_consent: false };
+test('prestaciones: alta, búsqueda y código duplicado (admin. de la organización)', async () => {
+  const a = await login('jose.yujra');
+  const s = { code: 'eco-01', name: 'Ecografía abdominal', type: 'estudio', specialty: 'Medicina general', duration_min: 30, price_bob: 280, requires_consent: false };
   assert.equal((await a('POST', '/api/services', s)).statusCode, 200);
   assert.equal((await a('POST', '/api/services', s)).statusCode, 409);
-  const found = (await a('GET', '/api/services?org_id=1&q=ECO-01')).json();
+  const found = (await a('GET', '/api/services?q=ECO-01')).json();
   assert.equal(found.length, 1);
   assert.equal(found[0].code, 'ECO-01');
 });
@@ -85,6 +85,13 @@ test('consumo del plan y plataforma', async () => {
   assert.equal(nu.statusCode, 200, nu.body);
   assert.equal((await get('SELECT org_id FROM users WHERE id=?', nu.json().id)).org_id, 1);
   assert.equal((await get("SELECT org_id FROM audit_log WHERE action='alta_usuario' ORDER BY id DESC LIMIT 1")).org_id, 1);
+
+  // Tarifario de la plataforma: precio de cada plan (no las prestaciones de una organización)
+  assert.equal((await p('POST', '/api/services', { org_id: 1, code: 'X-1', name: 'x', type: 'consulta', duration_min: 10, price_bob: 1 })).statusCode, 403);
+  assert.equal((await p('PUT', '/api/platform/plans/1/price', { price_bob: 399.5 })).statusCode, 200);
+  assert.equal((await p('GET', '/api/platform/plans')).json().find(x => x.id === 1).price_bob, 399.5);
+  assert.equal((await p('PUT', '/api/platform/plans/1/price', { price_bob: -1 })).statusCode, 400);
+  assert.equal((await n('PUT', '/api/platform/plans/1/price', { price_bob: 1 })).statusCode, 403);
 
   // Planes de suscripción
   const np = await p('POST', '/api/platform/plans', { name: 'Empresarial', max_users: 200, max_branches: 30, max_storage_mb: 51200 });

@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../lib/api.js';
+import { fmt } from '../../lib/format.js';
 import { useApi, Async, Table, Modal, useConfirm, Tabs, Field, Select, Badge, Alert, Button, Card, PageHeader, attempt, toast } from '../../components/ui.jsx';
 import { UsageRow, pctOf, tzOptions, SubBadge, untilText } from './shared.jsx';
 
@@ -100,7 +101,7 @@ function Orgs({ plans }) {
     <Modal open={!!planFor} title={`Plan y vigencia · ${planFor?.org.trade_name || ''}`} onClose={() => setPlanFor(null)} onSubmit={changePlan}>
       {planFor && <div className="stack">
         <Field label="Plan"><Select name="plan_id" required defaultValue={planFor.plan.id} options={plans.map(p =>
-          [p.id, `${p.name} · ${num(p.max_users)} usuarios · ${num(p.max_branches)} sucursales · ${num(p.max_storage_mb)} MB`])} /></Field>
+          [p.id, `${p.name} · ${fmt.bob(p.price_bob)}/mes · ${num(p.max_users)} usuarios · ${num(p.max_branches)} sucursales · ${num(p.max_storage_mb)} MB`])} /></Field>
         <Field label="Suscripción vigente hasta" name="plan_until" type="date" min={today()} defaultValue={planFor.subscription.until && planFor.subscription.until >= today() ? planFor.subscription.until : ''}
           hint="Renovar: indique la nueva fecha de fin. Vacío: conserva la actual." />
         <p className="muted small">No se permite bajar a un plan cuyos límites de usuarios, sucursales o almacenamiento estén por debajo del consumo actual.</p>
@@ -121,6 +122,7 @@ function Plans({ plans, reload }) {
     { label: 'Usuarios', render: p => num(p.max_users), className: 'mono' },
     { label: 'Sucursales', render: p => num(p.max_branches), className: 'mono' },
     { label: 'Almacenamiento', render: p => `${num(p.max_storage_mb)} MB`, className: 'mono' },
+    { label: 'Precio mensual', render: p => fmt.bob(p.price_bob), className: 'mono' },
     { label: 'Organizaciones', render: p => num(p.orgs), className: 'mono' },
     { label: 'Acciones', className: 'actions', render: p => <Button size="sm" onClick={() => setEditing(p)}>Editar</Button> },
   ];
@@ -137,6 +139,7 @@ function Plans({ plans, reload }) {
         <Field label="Usuarios" name="max_users" type="number" min="1" required defaultValue={editing.max_users} />
         <Field label="Sucursales" name="max_branches" type="number" min="1" required defaultValue={editing.max_branches} />
         <Field label="Almacenamiento (MB)" name="max_storage_mb" type="number" min="1" required defaultValue={editing.max_storage_mb} />
+        <Field label="Precio mensual (Bs)" name="price_bob" type="number" min="0" step="0.01" required defaultValue={editing.price_bob ?? ''} inputMode="decimal" />
         <p className="muted small full">No se pueden bajar los límites por debajo del consumo de las organizaciones suscritas.</p>
       </div>}
     </Modal>
@@ -151,5 +154,25 @@ export function Platform() {
       { id: 'orgs', label: 'Organizaciones', content: <Orgs plans={p} /> },
       { id: 'plans', label: 'Planes', content: <Plans plans={p} reload={plans.reload} /> },
     ]} />}</Async>
+  </>;
+}
+
+// Tarifario de la plataforma: precio mensual de cada plan de suscripción
+export function PlanTariff() {
+  const q = useApi('/api/platform/plans');
+  const [editing, setEditing] = useState(null);
+  const save = async d => { await api.put(`/api/platform/plans/${editing.id}/price`, d); toast('Precio actualizado'); q.reload(); };
+  return <>
+    <PageHeader title="Tarifario" subtitle="Precio mensual de cada plan de suscripción, en bolivianos" />
+    <Async q={q}>{plans => <Table rows={plans} empty="No hay planes" cols={[
+      { label: 'Plan', render: p => <b>{p.name}</b> },
+      { label: 'Incluye', render: p => <span className="small">{num(p.max_users)} usuarios · {num(p.max_branches)} sucursales · {num(p.max_storage_mb)} MB</span> },
+      { label: 'Organizaciones', render: p => num(p.orgs), className: 'mono' },
+      { label: 'Precio mensual', render: p => <span className="mono" style={{ display: 'block', textAlign: 'right' }}>{fmt.bob(p.price_bob)}</span> },
+      { label: 'Acciones', className: 'actions', render: p => <Button size="sm" icon="edit" onClick={() => setEditing(p)}>Cambiar precio</Button> },
+    ]} />}</Async>
+    <Modal open={!!editing} title={`Precio del plan · ${editing?.name || ''}`} onClose={() => setEditing(null)} onSubmit={save}>
+      {editing && <Field label="Precio mensual (Bs)" name="price_bob" type="number" min="0" step="0.01" required autoFocus defaultValue={editing.price_bob} inputMode="decimal" />}
+    </Modal>
   </>;
 }

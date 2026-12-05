@@ -228,13 +228,13 @@ Esta sección enumera los aspectos de seguridad que el sistema no tenía al inic
 
   #antes-despues("antes-codigo.png", "usuarios.png", [Identificadores libres frente al código estándar de usuario.])
 
-+ #item[Contraseñas.] Antes se aceptaban contraseñas débiles, sin vencimiento y que podían repetirse. Según lo avanzado en la materia, ahora toda contraseña, ya sea al crear un usuario, al reiniciar su acceso o al cambiarla, debe cumplir tres condiciones: una longitud mínima de 12 caracteres; una complejidad que exige mayúscula, minúscula, número y carácter especial; y un tiempo de vida útil de 3 meses (90 días), pasado el cual el sistema obliga a cambiarla. A esto se suma el historial de contraseñas: una contraseña no puede reutilizarse durante 5 ciclos de cambio, es decir, la nueva no puede coincidir con ninguna de las 5 últimas. En conjunto, estas medidas evitan que las contraseñas puedan ser vulneradas por adivinación, ataques de diccionario o fuerza bruta, y limitan el tiempo durante el cual una contraseña filtrada sigue siendo útil. La validación puede revisarse en el código: #link(repo + "/blob/main/backend/src/db.js#L33")[`backend/src/db.js`] (longitud y complejidad) y #link(repo + "/blob/main/backend/src/app.js#L81-L83")[`backend/src/app.js`] (vida útil e historial).
++ #item[Contraseñas.] Antes se aceptaban contraseñas débiles, sin vencimiento y que podían repetirse. Según lo avanzado en la materia, ahora toda contraseña, ya sea al crear un usuario, al reiniciar su acceso o al cambiarla, debe cumplir tres condiciones: una longitud mínima de 12 caracteres; una complejidad que exige mayúscula, minúscula, número y carácter especial; y un tiempo de vida útil de 3 meses (90 días), pasado el cual el sistema obliga a cambiarla. A esto se suma el historial de contraseñas: una contraseña no puede reutilizarse durante 5 ciclos de cambio, es decir, la nueva no puede coincidir con ninguna de las 5 últimas. En conjunto, estas medidas evitan que las contraseñas puedan ser vulneradas por adivinación, ataques de diccionario o fuerza bruta, y limitan el tiempo durante el cual una contraseña filtrada sigue siendo útil.
 
   #antes-despues("antes-clave.png", "despues-clave.png", [Se aceptaba la contraseña "1234"; ahora se rechaza cualquier contraseña que no cumpla la política.])
 
-+ #item[Doble factor de autenticación.] Antes bastaba con el correo y la contraseña para entrar. Ahora el doble factor es obligatorio para todas las cuentas: después de la contraseña, el sistema pide el código de seis dígitos que genera una aplicación autenticadora (Google Authenticator o Microsoft Authenticator) en el teléfono del titular. La primera vez, la persona debe escanear un código QR antes de poder iniciar sesión; sin ese paso la sesión no se abre. Un código incorrecto cuenta como intento fallido, igual que una contraseña errónea (#link(repo + "/blob/main/backend/src/app.js#L87-L118")[ver en el repositorio]).
++ #item[Doble factor de autenticación.] Antes bastaba con el correo y la contraseña para entrar. Ahora el doble factor es obligatorio para todas las cuentas: después de la contraseña, el sistema pide el código de seis dígitos que genera una aplicación autenticadora (Google Authenticator o Microsoft Authenticator) en el teléfono del titular. La primera vez, la persona debe escanear un código QR antes de poder iniciar sesión; sin ese paso la sesión no se abre. Un código incorrecto cuenta como intento fallido, igual que una contraseña errónea.
 
-+ #item[Suscripciones.] Antes una organización suspendida veía solo "Correo o contraseña incorrectos", sin saber por qué, y no existía la vigencia del plan. Ahora cada organización tiene una suscripción con fecha de vigencia que gestiona el administrador de plataforma. Si la cancela o la fecha vence, el personal recibe el mensaje "Su organización ya no tiene un plan activo. Contacte con el administrador de su organización" y no puede ver ningún dato (#link(repo + "/blob/main/backend/src/app.js#L24-L31")[ver en el repositorio]).
++ #item[Suscripciones.] Antes una organización suspendida veía solo "Correo o contraseña incorrectos", sin saber por qué, y no existía la vigencia del plan. Ahora cada organización tiene una suscripción con fecha de vigencia que gestiona el administrador de plataforma. Si la cancela o la fecha vence, el personal recibe el mensaje "Su organización ya no tiene un plan activo. Contacte con el administrador de su organización" y no puede ver ningún dato.
 
 + #item[Bloqueo de cuenta.] Antes no había límite de intentos en el inicio de sesión. Ahora la cuenta se bloquea al tercer intento fallido y el desbloqueo o reinicio exige verificar la identidad.
 
@@ -256,7 +256,7 @@ MedicalSys funciona como un servicio (SaaS): cada clínica o centro médico es u
 
 #table(columns: (3.6cm, 1fr),
   table.header([Quién], [Qué puede hacer con la suscripción]),
-  [Admin. de plataforma], [Da de alta organizaciones con su plan y su vigencia, cambia el plan (sin bajar de lo que la organización ya consume), renueva la fecha de vigencia, cancela y reactiva la suscripción. Cada operación queda en la bitácora (`crear_organizacion`, `cambiar_plan`, `cancelar_suscripcion`, `reactivar_suscripcion`).],
+  [Admin. de plataforma], [Da de alta organizaciones con su plan y su vigencia, cambia el plan (sin bajar de lo que la organización ya consume), renueva la fecha de vigencia, cancela y reactiva la suscripción.],
   [Admin. de organización], [Consulta su suscripción: plan contratado, estado (vigente, vencida o cancelada), fecha de vigencia y consumo de usuarios, sucursales y almacenamiento. No puede modificarla.],
   [Resto del personal y pacientes], [Usan el sistema solo mientras la suscripción de su organización esté vigente.],
 )
@@ -273,8 +273,6 @@ Una suscripción está vigente si no fue cancelada y su fecha de vigencia no pas
 #lado-a-lado("plataforma-suscripciones.png", "suscripcion-org.png", [A la izquierda, el administrador de plataforma ve cada organización con su plan, consumo y suscripción, y puede cambiar el plan y la vigencia o cancelarla; a la derecha, la administradora del Centro Médico Norte consulta su suscripción vigente.])
 
 #lado-a-lado("plan-inactivo-personal.png", "plan-inactivo-admin.png", [Suscripción cancelada. A la izquierda, el personal del Centro Médico Norte recibe el mensaje de plan inactivo y no entra al sistema; a la derecha, su administradora solo ve el estado de la suscripción y el aviso para renovarla.])
-
-Esta lógica la verifica una prueba automática que cancela la suscripción del Centro Médico Norte, comprueba que su personal no puede ingresar y recibe el mensaje, que su administrador solo ve la suscripción, que la Clínica San Gabriel sigue funcionando, y repite lo mismo con una suscripción vencida por fecha (#link(repo + "/blob/main/backend/test/org.test.js")[ver en el repositorio]).
 
 == Gestión de usuarios
 
@@ -314,12 +312,6 @@ La gestión de roles es un módulo más de la aplicación. Desde ella se crean, 
   caption: [Plantilla de la matriz de roles y accesos ("Matriz de Roles.xlsx").],
 )
 
-La matriz define 11 roles y 30 permisos agrupados en diez sistemas o recursos: Plataforma, Organización, Identidad, Pacientes, Agenda, Historia clínica, Estudios, Profesionales, Auditoría y Portal. La última columna indica el modelo de control de acceso de cada rol (MAC o DAC); un rol que se cree después desde la aplicación se considera RBAC. No hay roles repetidos: cada función la cubre un solo rol, y cada rol tiene al menos una cuenta en el sistema.
-
-Cada rol entra exactamente a lo que marca la plantilla. Lo comprobamos de tres formas: una prueba automática compara la matriz del sistema con la plantilla casilla por casilla; otra inicia sesión con una cuenta de cada rol y verifica que el servidor responda 200 en los módulos de sus permisos y 403 en todos los demás; y en el servidor de producción se ingresó con cada cuenta (contraseña y doble factor) para confirmar sus permisos.
-
-La matriz que el OSI edita en la aplicación tiene la misma estructura que esta plantilla: los roles aparecen en el mismo orden y numerados del 1 al 11, y los permisos, con los mismos nombres y agrupados en los mismos sistemas o recursos. El botón "Descargar Excel" genera la planilla con este mismo formato a partir de los permisos vigentes, de modo que la plantilla y el sistema no se apartan. Una prueba automática compara la matriz del sistema con la plantilla casilla por casilla.
-
 #table(columns: (0.8cm, 4.2cm, 1fr, 1.4cm),
   table.header([N.º], [Rol], [Qué puede hacer], [Modelo]),
   [1], [Admin. de plataforma], [Alta de organizaciones, organización y sucursales, tarifario de los planes, suscripciones y planes, consulta de usuarios. No pertenece a ningún centro médico ni ve datos de pacientes.], [MAC],
@@ -339,10 +331,10 @@ La matriz que el OSI edita en la aplicación tiene la misma estructura que esta 
 
 #table(columns: (3.4cm, 1fr),
   table.header([Política], [Implementación]),
-  [Complejidad y longitud], [Mínimo 12 caracteres con al menos una mayúscula, una minúscula, un número y un carácter especial. Se valida en el servidor al guardar cualquier contraseña, por lo que aplica al crear usuarios, al reiniciar el acceso y al cambiarla (#link(repo + "/blob/main/backend/src/db.js#L31-L45")[ver en el repositorio]).],
-  [Tiempo de vida útil], [3 meses (90 días). Al iniciar sesión con una contraseña más antigua, el sistema marca la cuenta para cambio obligatorio y registra el evento `contraseña_vencida` (#link(repo + "/blob/main/backend/src/app.js#L120-L124")[ver en el repositorio]).],
-  [Historial de contraseñas], [No se puede reutilizar una contraseña durante 5 ciclos de cambio: la nueva no puede coincidir con ninguna de las 5 últimas. Los hashes anteriores se guardan en la tabla `password_history` y el intento rechazado queda registrado (#link(repo + "/blob/main/backend/src/app.js#L137-L155")[ver en el repositorio]).],
-  [Doble factor (MFA)], [Obligatorio para todas las cuentas. Además de la contraseña se exige un código TOTP de 6 dígitos (RFC 6238: HMAC-SHA1, intervalos de 30 segundos) generado por una aplicación autenticadora. El secreto de 160 bits se entrega una sola vez como código QR, que la persona debe escanear antes de su primer ingreso; sin el código no se abre la sesión (#link(repo + "/blob/main/backend/src/core.js#L109-L123")[ver en el repositorio]).],
+  [Complejidad y longitud], [Mínimo 12 caracteres con al menos una mayúscula, una minúscula, un número y un carácter especial. Se valida en el servidor al guardar cualquier contraseña, por lo que aplica al crear usuarios, al reiniciar el acceso y al cambiarla.],
+  [Tiempo de vida útil], [3 meses (90 días). Al iniciar sesión con una contraseña más antigua, el sistema marca la cuenta para cambio obligatorio y registra el evento `contraseña_vencida`.],
+  [Historial de contraseñas], [No se puede reutilizar una contraseña durante 5 ciclos de cambio: la nueva no puede coincidir con ninguna de las 5 últimas. Los hashes anteriores se guardan en la tabla `password_history` y el intento rechazado queda registrado.],
+  [Doble factor (MFA)], [Obligatorio para todas las cuentas. Además de la contraseña se exige un código TOTP de 6 dígitos (RFC 6238: HMAC-SHA1, intervalos de 30 segundos) generado por una aplicación autenticadora. El secreto de 160 bits se entrega una sola vez como código QR, que la persona debe escanear antes de su primer ingreso; sin el código no se abre la sesión.],
   [Bloqueo], [Al tercer intento fallido consecutivo, sea por contraseña o por código de verificación incorrectos, la cuenta se bloquea y se registra un evento crítico. Un ingreso correcto reinicia el contador.],
   [Desbloqueo], [Solo un operador con `users.manage` que gestione los roles de la persona. Debe verificar la identidad con el documento o el correo registrado; un fallo de verificación también queda en la bitácora.],
   [Reinicio], [Genera una nueva contraseña temporal, desbloquea la cuenta, pone a cero los intentos, cierra todas sus sesiones y anula el doble factor anterior, de modo que en el siguiente ingreso la persona escanea un código QR nuevo (por ejemplo, si perdió su teléfono).],

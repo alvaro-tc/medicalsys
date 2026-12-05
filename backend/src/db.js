@@ -55,7 +55,7 @@ export const userCode = id => `USR-${String(id).padStart(5, '0')}`;
 export const PERMISSIONS = {
   'platform.orgs': ['Plataforma', 'Alta de organizaciones', 'Alta, activación y suspensión de organizaciones; planes y suscripciones'],
   'org.manage': ['Organización', 'Organización y sucursales', 'Editar datos de la organización y sus sucursales'],
-  'org.tariff': ['Organización', 'Tarifario', 'Gestionar el tarifario de prestaciones'],
+  'org.tariff': ['Organización', 'Tarifario', 'Precio mensual de cada plan de suscripción'],
   'org.plan': ['Organización', 'Suscripción y planes', 'Ver plan contratado y consumo'],
   'users.read': ['Identidad', 'Adm. de Usuarios: Consulta', 'Ver cuentas del personal'],
   'users.manage': ['Identidad', 'Adm. de Usuarios: Altas y bajas', 'Alta, edición, baja y desbloqueo de cuentas'],
@@ -137,8 +137,8 @@ const ASSIGNABLE = { security_officer: ['org_admin', 'auditor_internal', 'audito
 async function seed() {
   const q = db();
   await q.plans.createMany({ data: [
-    { id: 1, name: 'Básico', max_users: 10, max_branches: 2, max_storage_mb: 1024 },
-    { id: 2, name: 'Profesional', max_users: 50, max_branches: 10, max_storage_mb: 10240 }] });
+    { id: 1, name: 'Básico', max_users: 10, max_branches: 2, max_storage_mb: 1024, price_bob: 350 },
+    { id: 2, name: 'Profesional', max_users: 50, max_branches: 10, max_storage_mb: 10240, price_bob: 1200 }] });
   await q.organizations.createMany({ data: [
     { id: 1, legal_name: 'Clínica San Gabriel S.R.L.', trade_name: 'Clínica San Gabriel', email: 'contacto@sangabriel.bo', plan_id: 2, plan_until: '2027-12-31', storage_used_mb: 2310 },
     { id: 2, legal_name: 'Centro Médico Norte S.A.', trade_name: 'Centro Médico Norte', email: 'info@cmnorte.bo', plan_id: 1, plan_until: '2027-12-31', storage_used_mb: 410 }] });

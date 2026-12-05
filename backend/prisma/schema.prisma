@@ -17,6 +17,7 @@ model plans {
   max_users      Int
   max_branches   Int
   max_storage_mb Int
+  price_bob      Float           @default(0)
   organizations  organizations[]
 }
 

@@ -135,7 +135,7 @@ export default async function (app) {
       FROM services s WHERE ${where.join(' AND ')} ORDER BY s.code`, ...p);
   });
 
-  app.post('/api/services', { preHandler: guard('org.tariff') }, async req => {
+  app.post('/api/services', { preHandler: guard('agenda.config') }, async req => {
     const d = parse(Service, req.body);
     const orgId = await targetOrg(req, d.org_id);
     if (await db().services.findFirst({ where: { org_id: orgId, code: d.code } })) fail(409, `Ya existe una prestación con el código ${d.code}`);
@@ -144,7 +144,7 @@ export default async function (app) {
     return { id };
   });
 
-  app.put('/api/services/:id', { preHandler: guard('org.tariff') }, async req => {
+  app.put('/api/services/:id', { preHandler: guard('agenda.config') }, async req => {
     const s = await owned(req, 'services', parse(zx.id, req.params.id));
     const d = parse(Service, req.body);
     if (await db().services.findFirst({ where: { org_id: s.org_id, code: d.code, id: { not: s.id } } })) fail(409, `Ya existe una prestación con el código ${d.code}`);
@@ -153,7 +153,7 @@ export default async function (app) {
     return { ok: true };
   });
 
-  app.patch('/api/services/:id', { preHandler: guard('org.tariff') }, async req => {
+  app.patch('/api/services/:id', { preHandler: guard('agenda.config') }, async req => {
     const s = await owned(req, 'services', parse(zx.id, req.params.id));
     const { active } = parse(Active, req.body);
     await db().services.update({ where: { id: s.id }, data: { active: active ? 1 : 0 } });
@@ -165,12 +165,12 @@ export default async function (app) {
   app.get('/api/plan', { preHandler: guard('org.plan') }, async req => usage(await targetOrg(req, req.query.org_id)));
 
   // ───────── Plataforma ─────────
-  app.get('/api/platform/plans', { preHandler: guard('platform.orgs') }, async () =>
+  app.get('/api/platform/plans', { preHandler: guard(['platform.orgs', 'org.tariff']) }, async () =>
     all('SELECT p.*, (SELECT COUNT(*) FROM organizations o WHERE o.plan_id=p.id) orgs FROM plans p ORDER BY p.id'));
 
   // Planes de suscripción: solo el administrador de plataforma los crea y edita.
   const PlanData = z.object({ name: zx.str(), max_users: z.coerce.number().int().min(1, 'mínimo 1'), max_branches: z.coerce.number().int().min(1, 'mínimo 1'),
-    max_storage_mb: z.coerce.number().int().min(1, 'mínimo 1') });
+    max_storage_mb: z.coerce.number().int().min(1, 'mínimo 1'), price_bob: z.coerce.number().min(0, 'no puede ser negativo').optional() });
   const sameName = (name, not) => db().plans.findFirst({ where: { name: { equals: name, mode: 'insensitive' }, ...(not ? { id: { not } } : {}) } });
 
   app.post('/api/platform/plans', { preHandler: guard('platform.orgs') }, async req => {
@@ -193,6 +193,15 @@ export default async function (app) {
     }
     await db().plans.update({ where: { id: plan.id }, data: d });
     await audit(req, { area: 'plataforma', action: 'editar_plan', detail: { id: plan.id, antes: plan, despues: d } });
+    return { ok: true };
+  });
+
+  // Tarifario de la plataforma: precio mensual (Bs) de cada plan de suscripción
+  app.put('/api/platform/plans/:id/price', { preHandler: guard('org.tariff') }, async req => {
+    const plan = await db().plans.findUnique({ where: { id: parse(zx.id, req.params.id) } }) || fail(404, 'Plan no encontrado');
+    const { price_bob } = parse(z.object({ price_bob: z.coerce.number().min(0, 'no puede ser negativo') }), req.body);
+    await db().plans.update({ where: { id: plan.id }, data: { price_bob } });
+    await audit(req, { area: 'tarifario', action: 'precio_plan', detail: { id: plan.id, plan: plan.name, price_before: plan.price_bob, price_bob } });
     return { ok: true };
   });
 

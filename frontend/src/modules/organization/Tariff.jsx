@@ -1,4 +1,4 @@
-// RF-12 tarifario de prestaciones. Búsqueda sincronizada con ?q= (enlaces del buscador global).
+// RF-12 catálogo de prestaciones de la organización (precios de consultas, estudios…). Búsqueda sincronizada con ?q= (enlaces del buscador global).
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, qs } from '../../lib/api.js';
@@ -28,7 +28,7 @@ export function Tariff() {
   const list = useApi(org.ready ? `/api/services${qs({ q, type, active, org_id: org.id })}` : null);
   const specs = useApi('/api/specialties');
   const [edit, setEdit] = useState(null);
-  const manage = can('org.tariff');
+  const manage = can('agenda.config');
 
   const toggle = async s => {
     if (await attempt(api.patch(`/api/services/${s.id}`, { active: !s.active }), s.active ? 'Prestación marcada como no vigente' : 'Prestación vigente')) list.reload();
@@ -57,7 +57,7 @@ export function Tariff() {
   const specialtyNames = (specs.data || []).map(s => s.name ?? s);
 
   return <>
-    <PageHeader title="Tarifario" subtitle="Prestaciones, duración y precios en bolivianos">
+    <PageHeader title="Prestaciones" subtitle="Consultas, estudios y procedimientos: duración y precios en bolivianos">
       {manage && org.ready && <Button variant="primary" icon="plus" onClick={() => setEdit({})}>Nueva prestación</Button>}
     </PageHeader>
     {org.picker}

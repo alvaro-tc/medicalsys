@@ -52,7 +52,6 @@ export function OrgData() {
             </dl>
             <div className="row" style={{ marginTop: 12 }}>
               <Link className="btn btn-sm" to={`/organization/branches${org.q}`}>Sucursales</Link>
-              {can('org.tariff') && <Link className="btn btn-sm" to={`/organization/tariff${org.q}`}>Tarifario</Link>}
             </div>
           </Card>
           {plan.data && <Card title="Consumo del plan" icon="chart">

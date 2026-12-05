@@ -177,9 +177,9 @@ export async function buildApp(opts = {}) {
     if (can(u, 'patients.read'))
       for (const p of await all(`SELECT p.id, p.first_name||' '||p.last_name name, p.doc_number FROM patients p WHERE ${org('p')} AND (p.first_name||' '||p.last_name ILIKE ? OR p.doc_number ILIKE ?) LIMIT 6`, like, like))
         out.push({ type: 'Paciente', label: p.name, sub: `CI ${p.doc_number}`, href: `/patients/${p.id}` });
-    if (can(u, ['org.tariff', 'agenda.write', 'clinical.write']))
+    if (can(u, ['agenda.config', 'agenda.write', 'clinical.write']))
       for (const s of await all(`SELECT s.code, s.name, s.price_bob FROM services s WHERE ${org('s')} AND (s.code ILIKE ? OR s.name ILIKE ?) LIMIT 5`, like, like))
-        out.push({ type: 'Prestación', label: `${s.code} · ${s.name}`, sub: `Bs ${s.price_bob.toFixed(2)}`, href: `/organization/tariff?q=${encodeURIComponent(s.code)}` });
+        out.push({ type: 'Prestación', label: `${s.code} · ${s.name}`, sub: `Bs ${s.price_bob.toFixed(2)}`, href: `/organization/services?q=${encodeURIComponent(s.code)}` });
     return out;
   });
 
